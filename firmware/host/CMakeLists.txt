@@ -13,7 +13,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
-file(GLOB CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
+file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
 set(HOST_SRC ${FW}/host/sys_host.c ${FW}/host/vfs_posix.c ${FW}/host/net_posix.c)
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wshadow -Wformat=2 -fno-common)
