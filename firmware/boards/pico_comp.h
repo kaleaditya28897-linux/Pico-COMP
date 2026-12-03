@@ -61,6 +61,34 @@ pico_board_cmake_set(PICO_PLATFORM, rp2350)
 
 // no PICO_DEFAULT_LED_PIN: GPIO25 is the UI LED but the NET MCU's Wi-Fi chip select
 
+// --- CYW43439 (Raspberry Pi RM2 module) on the NET MCU: gSPI over PIO. Same pins as the Pico 2 W
+//     except the clock, which is on GPIO26 here (29 on the Pico 2 W). Only comp_net links the driver.
+pico_board_cmake_set(PICO_CYW43_SUPPORTED, 1)
+#ifndef CYW43_PIN_WL_DYNAMIC
+#define CYW43_PIN_WL_DYNAMIC 0
+#endif
+#ifndef CYW43_DEFAULT_PIN_WL_REG_ON
+#define CYW43_DEFAULT_PIN_WL_REG_ON 23u
+#endif
+#ifndef CYW43_DEFAULT_PIN_WL_DATA_OUT
+#define CYW43_DEFAULT_PIN_WL_DATA_OUT 24u
+#endif
+#ifndef CYW43_DEFAULT_PIN_WL_DATA_IN
+#define CYW43_DEFAULT_PIN_WL_DATA_IN 24u
+#endif
+#ifndef CYW43_DEFAULT_PIN_WL_HOST_WAKE
+#define CYW43_DEFAULT_PIN_WL_HOST_WAKE 24u
+#endif
+#ifndef CYW43_DEFAULT_PIN_WL_CLOCK
+#define CYW43_DEFAULT_PIN_WL_CLOCK 26u
+#endif
+#ifndef CYW43_DEFAULT_PIN_WL_CS
+#define CYW43_DEFAULT_PIN_WL_CS 25u
+#endif
+#ifndef CYW43_USES_VSYS_PIN
+#define CYW43_USES_VSYS_PIN 0
+#endif
+
 // --- FLASH: W25Q128JV, 16 MB ---
 #define PICO_BOOT_STAGE2_CHOOSE_W25Q080 1
 #ifndef PICO_FLASH_SPI_CLKDIV

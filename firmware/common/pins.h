@@ -10,7 +10,7 @@
  *
  * Buttons (right wall):
  *  - POWER (SW5): pulls the BQ25798's QON and UI GPIO37 low through a dual diode. Short press: firmware
- *    event (sleep / wake / ask to power off). Power off = NET writes SDRV_CTRL = 10 (REG0x0F bits 2:1, ship
+ *    event (sleep / wake / ask to power off). Power off = NET writes SDRV_CTRL = 10 (REG0x11 bits 2:1, ship
  *    mode): the ship FET Q50 disconnects the pack. Power on = press >= 1 s (15 ms if WKUP_DLY = 1) or plug
  *    in USB. Holding it 10 s power-cycles everything in hardware (BQ25798 tRST), even if firmware hangs.
  *  - RESET pinhole (SW2): resets both MCUs at once (UI_RUN and NET_RUN through a dual diode).
