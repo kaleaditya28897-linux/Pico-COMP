@@ -14,7 +14,7 @@ endif()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
-set(HOST_SRC ${FW}/host/sys_host.c ${FW}/host/vfs_posix.c ${FW}/host/net_posix.c)
+set(HOST_SRC ${FW}/host/sys_host.c ${FW}/host/net_posix.c)
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wshadow -Wformat=2 -fno-common)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
@@ -22,9 +22,21 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(comp_core STATIC ${CORE_SRC} ${HOST_SRC})
+# everything but the file system, so the same core runs on the POSIX sandbox and on FatFs
+add_library(comp_base OBJECT ${CORE_SRC} ${HOST_SRC})
+target_include_directories(comp_base PUBLIC ${FW}/core/include ${FW}/common ${FW}/host)
+
+add_library(comp_core STATIC $<TARGET_OBJECTS:comp_base> ${FW}/host/vfs_posix.c)
 target_include_directories(comp_core PUBLIC ${FW}/core/include ${FW}/common ${FW}/host)
 target_link_libraries(comp_core PUBLIC m)
+
+# the device's file system code (platform/vfs_fatfs.c + FatFs) on a RAM disk
+set(FATFS ${FW}/third_party/fatfs)
+set_source_files_properties(${FATFS}/ff.c ${FATFS}/ffunicode.c PROPERTIES COMPILE_OPTIONS "-w")
+add_executable(fatfs_tests $<TARGET_OBJECTS:comp_base> ${FW}/platform/vfs_fatfs.c ${FATFS}/ff.c ${FATFS}/ffunicode.c
+    ${FW}/tests/fatfs/test_fatfs.c)
+target_include_directories(fatfs_tests PRIVATE ${FW}/core/include ${FW}/common ${FW}/host ${FW}/platform ${FATFS})
+target_link_libraries(fatfs_tests m)
 
 add_executable(comp_sim ${FW}/host/host_main.c)
 target_link_libraries(comp_sim comp_core)
@@ -35,3 +47,4 @@ target_link_libraries(comp_tests comp_core)
 
 enable_testing()
 add_test(NAME comp_tests COMMAND comp_tests)
+add_test(NAME fatfs_tests COMMAND fatfs_tests)
