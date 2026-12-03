@@ -17,3 +17,7 @@ hardware/kicad/hy[0-9]*.kicad_p*
 hardware/kicad/mz*.kicad_p*
 hardware/kicad/sfo.kicad_p*
 *.lck
+
+# host simulator build and its data folder
+build-host/
+sim-data/

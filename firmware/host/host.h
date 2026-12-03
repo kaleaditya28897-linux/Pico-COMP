@@ -1,0 +1,24 @@
+/* Host simulator internals shared by the interactive simulator and the tests. */
+#ifndef COMP_HOST_H
+#define COMP_HOST_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "comp/sys.h"
+
+void host_init(const char *root);            /* data folder (holds emmc/ and sd/) */
+const char *host_root(void);
+void host_push_key(int key);
+void host_push_text(const char *s);          /* every character as a key */
+int host_keys_pending(void);
+void host_set_battery(int percent, bool usb);
+void host_advance_ms(unsigned ms);           /* tests: move the simulated clock */
+void host_set_fake_clock(bool on);           /* tests: time only moves via host_advance_ms */
+bool host_display_on(void);
+scheme_t host_scheme(void);
+const char *host_printed(size_t *len);       /* everything sent to sys_print */
+void host_clear_printed(void);
+int host_beeps(void);
+
+#endif

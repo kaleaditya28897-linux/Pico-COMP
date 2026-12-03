@@ -1,0 +1,6 @@
+-std=c11
+-Wall
+-Icore/include
+-Icommon
+-Ihost
+-D_DEFAULT_SOURCE
