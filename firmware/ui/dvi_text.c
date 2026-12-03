@@ -10,6 +10,8 @@
 #include "hardware/structs/hstx_ctrl.h"
 #include "hardware/structs/hstx_fifo.h"
 #include "dvi_text.h"
+
+#define DVI_COLS TERM_COLS
 #include "font8x16.h"
 
 #define TMDS_CTRL_00 0x354u
@@ -55,11 +57,13 @@ static uint32_t vactive_line[] = {
     HSTX_CMD_TMDS | H_ACTIVE
 };
 
-typedef struct { uint8_t ch, attr; } cell_t;
-
-static cell_t cells[DVI_ROWS][DVI_COLS];
+static const cell_t *cells;
+static int nrows;
+static uint8_t font[256][16];                        /* copied to RAM: the IRQ never waits on flash */
 static uint8_t palette[16];                          /* intensity ramp, RGB332 */
 static uint32_t nibble_mask[16];                     /* 4 pixels: 0xff where set */
+static volatile int cur_x = -1, cur_y = -1;
+static volatile uint frame;                          /* counts frames: the cursor blinks on it */
 static uint32_t linebuf[2][H_ACTIVE / 4] __attribute__((aligned(4)));
 
 #define DMACH_PING 0
@@ -75,22 +79,38 @@ static uint8_t rgb332(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void dvi_set_scheme(dvi_scheme_t scheme) {
-    static const uint8_t rgb[3][3] = {
-        [DVI_SCHEME_AMBER] = {255, 176, 0},
-        [DVI_SCHEME_GREEN] = {51, 255, 51},
-        [DVI_SCHEME_WHITE] = {255, 255, 255},
-    };
-    for (int i = 0; i < 16; i++)
-        palette[i] = rgb332(rgb[scheme][0] * i / 15, rgb[scheme][1] * i / 15,
-                            rgb[scheme][2] * i / 15);
+    /* amber and green: black to full colour; paper: off-white paper to near-black ink */
+    static const uint8_t lo[3][3] = {{0, 0, 0}, {0, 0, 0}, {240, 236, 222}};
+    static const uint8_t hi[3][3] = {{255, 176, 0}, {51, 255, 51}, {16, 16, 16}};
+    for (int i = 0; i < 16; i++) {
+        int c[3];
+        for (int k = 0; k < 3; k++)
+            c[k] = lo[scheme][k] + (hi[scheme][k] - lo[scheme][k]) * i / 15;
+        palette[i] = rgb332((uint8_t)c[0], (uint8_t)c[1], (uint8_t)c[2]);
+    }
+}
+
+void dvi_set_cursor(int x, int y) {
+    cur_x = x;
+    cur_y = y;
 }
 
 static void __not_in_flash_func(render_line)(uint y) {
-    const cell_t *row = cells[y >> 4];
-    const uint glyph_row = y & 15;
     uint32_t *out = linebuf[y & 1];
+    uint row_i = y >> 4;
+    if ((int)row_i >= nrows) {                       /* below a 25-row screen: blank */
+        uint32_t bg = palette[0] * 0x01010101u;
+        for (int x = 0; x < H_ACTIVE / 4; x++)
+            out[x] = bg;
+        return;
+    }
+    const cell_t *row = cells + row_i * DVI_COLS;
+    const uint glyph_row = y & 15;
+    int cx = (int)row_i == cur_y && glyph_row >= 13 && glyph_row <= 14 && (frame & 32) ? cur_x : -1;
     for (int x = 0; x < DVI_COLS; x++) {
-        uint8_t g = font8x16[row[x].ch][glyph_row];
+        uint8_t g = font[row[x].ch][glyph_row];
+        if (x == cx)
+            g = 0xFF;
         uint32_t fg = palette[row[x].attr & 15] * 0x01010101u;
         uint32_t bg = palette[row[x].attr >> 4] * 0x01010101u;
         uint32_t m0 = nibble_mask[g >> 4], m1 = nibble_mask[g & 15];
@@ -122,27 +142,17 @@ static void __scratch_x("") dma_irq_handler(void) {
         ch->transfer_count = H_ACTIVE / 4;
         cmdlist_posted = false;
     }
-    if (!cmdlist_posted)
+    if (!cmdlist_posted) {
         v_scanline = (v_scanline + 1) % V_TOTAL;
+        if (!v_scanline)
+            frame++;
+    }
 }
 
-void dvi_clear(uint8_t attr) {
-    for (int y = 0; y < DVI_ROWS; y++)
-        for (int x = 0; x < DVI_COLS; x++)
-            cells[y][x] = (cell_t){' ', attr};
-}
-
-void dvi_putc(int x, int y, uint8_t ch, uint8_t attr) {
-    if ((unsigned)x < DVI_COLS && (unsigned)y < DVI_ROWS)
-        cells[y][x] = (cell_t){ch, attr};
-}
-
-void dvi_puts(int x, int y, const char *s, uint8_t attr) {
-    for (; *s; s++, x++)
-        dvi_putc(x, y, (uint8_t)*s, attr);
-}
-
-void dvi_init(dvi_scheme_t scheme) {
+void dvi_init(const cell_t *buf, int rows, dvi_scheme_t scheme) {
+    cells = buf;
+    nrows = rows;
+    memcpy(font, font8x16, sizeof font);
     for (int n = 0; n < 16; n++) {
         uint32_t m = 0;
         for (int i = 0; i < 4; i++)
@@ -151,7 +161,6 @@ void dvi_init(dvi_scheme_t scheme) {
         nibble_mask[n] = m;
     }
     dvi_set_scheme(scheme);
-    dvi_clear(DVI_NORMAL);
 
     hstx_ctrl_hw->expand_tmds =
         2  << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB |
@@ -200,5 +209,31 @@ void dvi_init(dvi_scheme_t scheme) {
     irq_set_enabled(DMA_IRQ_0, true);
 
     bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS;
+    dma_channel_start(DMACH_PING);
+}
+
+void dvi_enable(bool on) {
+    static bool running = true;
+    if (on == running)
+        return;
+    running = on;
+    if (!on) {
+        irq_set_enabled(DMA_IRQ_0, false);
+        dma_channel_abort(DMACH_PING);
+        dma_channel_abort(DMACH_PONG);
+        dma_hw->ints0 = (1u << DMACH_PING) | (1u << DMACH_PONG);
+        hstx_ctrl_hw->csr &= ~HSTX_CTRL_CSR_EN_BITS;
+        return;
+    }
+    /* restart from the top of a frame */
+    v_scanline = 2;
+    cmdlist_posted = false;
+    dma_pong = false;
+    hstx_ctrl_hw->csr |= HSTX_CTRL_CSR_EN_BITS;
+    dma_channel_set_read_addr(DMACH_PING, vblank_vsync_off, false);
+    dma_channel_set_trans_count(DMACH_PING, count_of(vblank_vsync_off), false);
+    dma_channel_set_read_addr(DMACH_PONG, vblank_vsync_off, false);
+    dma_channel_set_trans_count(DMACH_PONG, count_of(vblank_vsync_off), false);
+    irq_set_enabled(DMA_IRQ_0, true);
     dma_channel_start(DMACH_PING);
 }

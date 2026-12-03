@@ -267,3 +267,22 @@ TEST(time_tracker_sessions)
     CHECK(strstr(buf, ",2026-12-03 00:01,Garden\n") != NULL);
     CHECK(strstr(cfg_get("track_running", ""), "Garden|") != NULL);
 }
+
+TEST(usb_drive_mode)
+{
+    app_open("usbdrive", NULL);
+    run(2);
+    CHECK(screen_has("Connect USB-C port 1"));
+    host_usb_pc(true);
+    run(10);                                     /* the tick notices the cable */
+    CHECK(screen_has("The computer can open the internal storage"));
+    CHECK(sys_usb_drive_state() == USBDRIVE_IDLE);
+    host_usb_eject();
+    run(10);
+    CHECK(sys_usb_drive_state() == USBDRIVE_OFF);
+    CHECK(!screen_has("U S B   D R I V E"));
+    app_open("usbdrive", NULL);
+    run(2);
+    key(KEY_ESC);
+    CHECK(sys_usb_drive_state() == USBDRIVE_OFF);
+}

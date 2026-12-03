@@ -330,3 +330,18 @@ int sys_exp_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn
 
 int sys_exp_input(int pin) { return pin >= 0 && pin < 4 ? exp_level[pin] : 1; }
 uint32_t sys_exp_count(int pin) { return pin >= 0 && pin < 4 ? exp_counts[pin] : 0; }
+
+/* USB drive mode: the simulator has no USB device side */
+static bool usb_pc;
+void host_usb_pc(bool connected) { usb_pc = connected; }
+static usbdrive_t usb_state = USBDRIVE_OFF;
+bool sys_usb_drive_start(void)
+{
+    if (!usb_pc)
+        return false;
+    usb_state = USBDRIVE_IDLE;
+    return true;
+}
+void sys_usb_drive_stop(void) { usb_state = USBDRIVE_OFF; }
+usbdrive_t sys_usb_drive_state(void) { return usb_state; }
+void host_usb_eject(void) { if (usb_state != USBDRIVE_OFF) usb_state = USBDRIVE_EJECTED; }

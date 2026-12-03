@@ -27,5 +27,7 @@ void host_serial_inject(const void *data, size_t n);   /* tests: bytes arriving 
 size_t host_serial_take(void *buf, size_t n);          /* tests: bytes the device sent */
 void host_set_input(int pin, int level, uint32_t count);   /* expansion inputs 0-3 */
 void host_sensors(bool present);                       /* fake BME280 (0x76) and SHT31 (0x44) */
+void host_usb_pc(bool connected);                     /* a PC on USB-C port 1 */
+void host_usb_eject(void);                             /* the PC ejects the drives */
 
 #endif

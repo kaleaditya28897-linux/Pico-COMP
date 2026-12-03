@@ -189,7 +189,7 @@ static bool parse_ref(const char *s, int *r, int *c)
     return true;
 }
 
-static void ref_name(int r, int c, char *out) { sprintf(out, "%c%d", 'A' + c, r + 1); }
+static void ref_name(int r, int c, char out[8]) { snprintf(out, 8, "%c%d", 'A' + c, r + 1); }
 
 /* rewrites every cell reference in a formula: fn(&row, &col, row_abs, col_abs) may change them and
  * returns false to make the reference #REF (deleted). Strings and function names are left alone. */

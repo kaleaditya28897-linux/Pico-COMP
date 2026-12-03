@@ -1,0 +1,21 @@
+; eMMC 4-bit data transfers. CLK is side-set; DAT0-3 are the in/out pins. Commands are bit-banged on
+; CMD by emmc.c, which hands CLK to this PIO only for the data phase. Each transfer starts with a word
+; in the TX FIFO: the number of nibbles - 1. The clock stops low whenever the program waits, which
+; eMMC allows (the card simply pauses).
+
+.program emmc_read
+.side_set 1
+    pull block      side 0
+    out x, 32       side 0
+rd:
+    nop             side 1      ; rising edge
+    in pins, 4      side 0      ; sample just before the falling edge (data changes after it)
+    jmp x-- rd      side 0
+
+.program emmc_write
+.side_set 1
+    pull block      side 0
+    out x, 32       side 0
+wr:
+    out pins, 4     side 0      ; change data while CLK is low
+    jmp x-- wr      side 1      ; the card samples on the rising edge

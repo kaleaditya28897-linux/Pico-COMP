@@ -54,6 +54,13 @@ int sys_exp_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn
 int sys_exp_input(int pin);              /* level of input 0-3 (pulled up) */
 uint32_t sys_exp_count(int pin);         /* falling edges on input 0-3 since start (pulse counting) */
 
+/* USB drive mode: a PC connected to USB-C port 1 sees the eMMC and the microSD card as two drives.
+ * The files are unmounted here meanwhile (two file systems must never write the same volume). */
+typedef enum { USBDRIVE_OFF, USBDRIVE_IDLE, USBDRIVE_BUSY, USBDRIVE_EJECTED } usbdrive_t;
+bool sys_usb_drive_start(void);          /* false: no PC on the USB-C port */
+void sys_usb_drive_stop(void);           /* remounts the volumes */
+usbdrive_t sys_usb_drive_state(void);
+
 /* system log (USB serial on the device, stderr on the host) */
 void sys_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
