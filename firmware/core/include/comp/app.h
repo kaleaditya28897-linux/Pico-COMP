@@ -40,6 +40,7 @@ const app_t *app_front(void);
 void app_redraw(void);         /* ask for a full repaint before the next key */
 void app_footer(const char *keys);  /* hotkey bar: "F1 Help|F2 Save|Esc Menu" */
 void app_status(const char *msg);   /* transient message in the status bar (a few seconds) */
+void app_wake(void);           /* leave standby (alarms): screen on, idle timer restarted */
 void app_save_all(void);       /* every app's save() (power off, low battery) */
 bool app_quit_requested(void); /* host simulator: leave the main loop */
 void app_request_quit(void);

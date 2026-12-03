@@ -186,6 +186,13 @@ static void leave_standby(void)
     need_redraw = true;
 }
 
+/* an alarm or message wants attention: screen on, idle timer restarted */
+void app_wake(void)
+{
+    leave_standby();
+    last_key = sys_ms();
+}
+
 static void check_battery(void)
 {
     battery_t b = sys_battery();

@@ -9,6 +9,7 @@
 #include "comp/sys.h"
 #include "comp/term.h"
 #include "comp/ui.h"
+#include "comp/tz.h"
 #include "comp/util.h"
 #include "comp/vfs.h"
 #include "comp/version.h"
@@ -48,8 +49,10 @@ static void value(item_t i, char *out, size_t n)
     case S_DATE: if (now > 86400) fmt_date(out, n, now); else str_copy(out, "not set", n); break;
     case S_TIME: if (now > 86400) fmt_time(out, n, now); else str_copy(out, "not set", n); break;
     case S_TZ: {
-        int m = cfg_get_int("tz_minutes", 0);
-        snprintf(out, n, "%c%02d:%02d", m < 0 ? '-' : '+', abs(m) / 60, abs(m) % 60);
+        int m = tz_local_offset(sys_time());
+        const char *home = cfg_get("home_city", "");
+        snprintf(out, n, "%s%s%c%02d:%02d%s", tz_find(home) ? home : "", tz_find(home) ? " (" : "", m < 0 ? '-' : '+',
+                 abs(m) / 60, abs(m) % 60, tz_find(home) ? ")" : "");
         break;
     }
     case S_SCHEME: str_copy(out, schemes[cfg_get_int("scheme", 0) % 3], n); break;
@@ -122,7 +125,7 @@ static void set_date_cb(const char *s, void *ctx)
     time_t now = local_now();
     if (now > 86400)
         date_split(now, NULL, NULL, NULL, &h, &mi, NULL, NULL);
-    sys_set_time(date_make(y, m, d, h, mi, 0) - (time_t)cfg_get_int("tz_minutes", 0) * 60);
+    sys_set_time(date_make(y, m, d, h, mi, 0) - (time_t)tz_local_offset(sys_time()) * 60);
     app_redraw();
 }
 
@@ -138,7 +141,7 @@ static void set_time_cb(const char *s, void *ctx)
     time_t now = local_now();
     if (now > 86400)
         date_split(now, &y, &m, &d, NULL, NULL, NULL, NULL);
-    sys_set_time(date_make(y, m, d, h, mi, 0) - (time_t)cfg_get_int("tz_minutes", 0) * 60);
+    sys_set_time(date_make(y, m, d, h, mi, 0) - (time_t)tz_local_offset(sys_time()) * 60);
     app_redraw();
 }
 
@@ -154,7 +157,39 @@ static void set_tz_cb(const char *s, void *ctx)
         return;
     }
     cfg_set_int("tz_minutes", (sign == '-' ? -1 : 1) * (h * 60 + m));
+    cfg_set("home_city", "");
     app_redraw();
+}
+
+/* the time zone list: a fixed offset, or a city (daylight saving follows automatically) */
+static const char *tz_items[80];
+static void tz_cb(int i, void *ctx)
+{
+    (void)ctx;
+    if (i < 0)
+        return;
+    if (i == 0) {
+        int m = cfg_get_int("tz_minutes", 0);
+        char v[16];
+        snprintf(v, sizeof v, "%c%02d:%02d", m < 0 ? '-' : '+', abs(m) / 60, abs(m) % 60);
+        ui_prompt("UTC offset (+HH:MM)", v, set_tz_cb, NULL);
+        return;
+    }
+    cfg_set("home_city", tz_cities[i - 1].name);
+    app_redraw();
+}
+
+static void choose_tz(void)
+{
+    tz_items[0] = "Fixed UTC offset...";
+    int sel = 0;
+    const char *home = cfg_get("home_city", "");
+    for (int i = 0; i < tz_ncities && i < 79; i++) {
+        tz_items[i + 1] = tz_cities[i].name;
+        if (str_iequal(home, tz_cities[i].name))
+            sel = i + 1;
+    }
+    ui_choose("Time zone: your city (summer time is automatic)", tz_items, tz_ncities + 1, sel, tz_cb, NULL);
 }
 
 static void scheme_cb(int i, void *ctx)
@@ -265,7 +300,7 @@ static void activate(item_t i)
     switch (i) {
     case S_DATE: value(i, v, sizeof v); ui_prompt("Date (YYYY-MM-DD)", local_now() > 86400 ? v : "", set_date_cb, NULL); break;
     case S_TIME: value(i, v, sizeof v); ui_prompt("Time (HH:MM)", local_now() > 86400 ? v : "", set_time_cb, NULL); break;
-    case S_TZ: value(i, v, sizeof v); ui_prompt("UTC offset (+HH:MM)", v, set_tz_cb, NULL); break;
+    case S_TZ: choose_tz(); break;
     case S_SCHEME: ui_choose("Colours", schemes, 3, cfg_get_int("scheme", 0) % 3, scheme_cb, NULL); break;
     case S_STANDBY: ui_choose("Screen off after", standby_items, COUNT(standby_items), 2, standby_cb, NULL); break;
     case S_BEEP: cfg_set_int("beep", !cfg_get_int("beep", 1)); break;

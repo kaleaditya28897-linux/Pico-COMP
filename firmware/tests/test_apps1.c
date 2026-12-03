@@ -134,7 +134,8 @@ TEST(settings_clock_and_timezone)
     key(KEY_CTRL_('u'));
     keys("09:30\n");
     key(KEY_DOWN);
-    key(KEY_ENTER);                              /* Time zone */
+    key(KEY_ENTER);                              /* Time zone: the first entry is a fixed offset */
+    key(KEY_ENTER);
     key(KEY_CTRL_('u'));
     keys("+05:30\n");
     CHECK(screen_has("2027-01-15"));
@@ -177,4 +178,92 @@ TEST(switching_apps_keeps_work)
     run(2);
     keys(" world");
     CHECK(screen_has("hello world"));
+}
+
+TEST(settings_home_city_dst)
+{
+    key(KEY_FN | KEY_F10);
+    key(KEY_DOWN);
+    key(KEY_DOWN);
+    key(KEY_ENTER);                              /* Time zone list */
+    CHECK(select_item("New York"));
+    key(KEY_ENTER);
+    CHECK(screen_has("New York (-05:00)"));      /* December: standard time */
+    CHECK(screen_has("19:00"));                  /* 00:00 UTC */
+}
+
+TEST(clock_alarm_rings_in_background_and_snoozes)
+{
+    app_open("clock", "alarms");
+    run(2);
+    key(KEY_INSERT);
+    key(KEY_CTRL_('u'));
+    keys("00:01\n");
+    CHECK(screen_has("00:01"));
+    key('d');
+    CHECK(select_item("Every day"));
+    key(KEY_ENTER);
+    key('l');
+    keys("Tea\n");
+    CHECK(screen_has("MTWTFSS"));
+    key(KEY_FN | KEY_F2);                        /* Write in front */
+    run(60 * 50 + 200);                          /* past 00:01 */
+    CHECK(screen_has("00:01  Tea"));
+    CHECK(host_beeps() >= 3);
+    CHECK(select_item("Snooze 9 minutes"));
+    key(KEY_ENTER);
+    CHECK(!screen_has("00:01  Tea"));
+    int beeps = host_beeps();
+    run(9 * 60 * 50 + 200);
+    CHECK(screen_has("00:01  Tea"));             /* rings again after the snooze */
+    CHECK(host_beeps() > beeps);
+    key(KEY_ENTER);                              /* Stop */
+    char buf[64] = {0};
+    vfs_read_all("/emmc/alarms.txt", buf, sizeof buf - 1);
+    CHECK_EQ_STR(buf, "00:01|1111111|on|Tea\n");
+}
+
+TEST(clock_timer_and_world)
+{
+    app_open("clock", NULL);
+    run(2);
+    CHECK(screen_has("New York"));
+    CHECK(screen_has("19:00  Wed  2 Dec yesterday"));
+    key(KEY_TAB);
+    key(KEY_TAB);                                /* Timer */
+    key('s');
+    key(KEY_CTRL_('u'));
+    keys("0:05\n");
+    run(6 * 50);
+    CHECK(screen_has("Timer finished"));
+    key(KEY_ENTER);
+    CHECK(!screen_has("Timer finished"));
+}
+
+TEST(time_tracker_sessions)
+{
+    app_open("track", NULL);
+    run(2);
+    key(KEY_INSERT);
+    keys("Website\n");
+    key(KEY_INSERT);
+    keys("Garden\n");
+    CHECK(select_item("Website"));
+    key(KEY_ENTER);                              /* start Website */
+    CHECK(screen_has("Timing Website"));
+    run(90 * 50);                                /* 90 seconds */
+    key(KEY_FN | KEY_F2);                        /* switch away and back: still running */
+    app_open("track", NULL);
+    run(2);
+    CHECK(screen_has("Timing Website: 0:01:3"));
+    CHECK(select_item("Garden"));
+    key(KEY_ENTER);                              /* Garden starts, Website stops and is logged */
+    key('a');
+    keys("1:15\n");                              /* 75 minutes of Garden that ended now */
+    CHECK(screen_has("Timing Garden"));
+    char buf[256] = {0};
+    vfs_read_all("/emmc/timelog.csv", buf, sizeof buf - 1);
+    CHECK(strstr(buf, "start,end,project\n2026-12-03 00:00,2026-12-03 00:01,Website\n") == buf);
+    CHECK(strstr(buf, ",2026-12-03 00:01,Garden\n") != NULL);
+    CHECK(strstr(cfg_get("track_running", ""), "Garden|") != NULL);
 }

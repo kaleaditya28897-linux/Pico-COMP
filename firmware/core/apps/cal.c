@@ -457,6 +457,7 @@ static void cal_tick(void)
                 if (cfg_get_int("beep", 1))
                     for (int b = 0; b < 3; b++)
                         sys_beep(2000, 150);
+                app_wake();
                 ui_message(msg);
                 app_status("Calendar alarm");
             }

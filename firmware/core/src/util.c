@@ -6,6 +6,7 @@
 
 #include "comp/keys.h"
 #include "comp/sys.h"
+#include "comp/tz.h"
 #include "comp/util.h"
 #include "comp/vfs.h"
 
@@ -227,7 +228,7 @@ static long days_from_civil(int y, int m, int d)
 time_t local_now(void)
 {
     time_t t = sys_time();
-    return t + (time_t)cfg_get_int("tz_minutes", 0) * 60;
+    return t + (time_t)tz_local_offset(t) * 60;
 }
 
 void date_split(time_t t, int *y, int *mon, int *d, int *h, int *min, int *s, int *wday)
