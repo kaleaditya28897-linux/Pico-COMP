@@ -25,6 +25,7 @@ typedef struct {
     int top, bottom;              /* scrolling region */
     uint8_t attr;
     bool wrap_pending, origin, insert, app_cursor, autowrap, cursor_on;
+    bool cp437;                   /* the host speaks CP437 (old BBSes): no UTF-8 either way */
     /* parser */
     int state;
     int params[16], nparams;

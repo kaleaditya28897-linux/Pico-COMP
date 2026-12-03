@@ -1,6 +1,8 @@
 # UI MCU (RP2350B): the portable core and apps + the device platform.
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
+# SSH crypto (X25519, Ed25519, ChaCha20-Poly1305): Monocypher, CC0 / BSD-2
+list(APPEND CORE_SRC ${FW}/third_party/monocypher/monocypher.c ${FW}/third_party/monocypher/monocypher-ed25519.c)
 set(FATFS ${FW}/third_party/fatfs)
 list(REMOVE_ITEM CORE_SRC ${FW}/core/src/tls.c ${FW}/core/src/cabundle.c)   # TLS runs on the NET MCU
 
@@ -12,7 +14,7 @@ add_executable(comp_ui
     ${CORE_SRC})
 set_source_files_properties(${FATFS}/ff.c ${FATFS}/ffunicode.c PROPERTIES COMPILE_OPTIONS "-w")
 pico_generate_pio_header(comp_ui ${CMAKE_CURRENT_LIST_DIR}/drivers/emmc.pio)
-target_include_directories(comp_ui PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${FW}/core/include ${FW}/platform ${FATFS})
+target_include_directories(comp_ui PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${FW}/core/include ${FW}/platform ${FATFS} ${FW}/third_party/monocypher)
 target_compile_options(comp_ui PRIVATE -Wall -Wno-unused-parameter -Wno-format-truncation)
 target_link_libraries(comp_ui pico_stdlib pico_aon_timer pico_unique_id pico_rand hardware_dma hardware_irq hardware_pio
     hardware_pwm hardware_i2c hardware_spi hardware_uart hardware_watchdog tinyusb_device tinyusb_host

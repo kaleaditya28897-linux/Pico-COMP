@@ -14,6 +14,8 @@ endif()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
+# SSH crypto (X25519, Ed25519, ChaCha20-Poly1305): Monocypher, CC0 / BSD-2
+list(APPEND CORE_SRC ${FW}/third_party/monocypher/monocypher.c ${FW}/third_party/monocypher/monocypher-ed25519.c)
 # TLS runs below net.h (on the device: the NET MCU), so it goes with the simulator's sockets
 list(REMOVE_ITEM CORE_SRC ${FW}/core/src/tls.c ${FW}/core/src/cabundle.c)
 set(NET_POSIX ${FW}/host/net_posix.c ${FW}/core/src/tls.c ${FW}/core/src/cabundle.c)
@@ -39,11 +41,11 @@ target_compile_options(comp_mbedtls PRIVATE -w)
 
 # everything but the file system, so the same core runs on the POSIX sandbox and on FatFs
 add_library(comp_base OBJECT ${CORE_SRC} ${HOST_SRC})
-target_include_directories(comp_base PUBLIC ${FW}/core/include ${FW}/common ${FW}/host)
+target_include_directories(comp_base PUBLIC ${FW}/core/include ${FW}/common ${FW}/host ${FW}/third_party/monocypher)
 target_link_libraries(comp_base PUBLIC comp_mbedtls)
 
 add_library(comp_core STATIC $<TARGET_OBJECTS:comp_base> ${FW}/host/vfs_posix.c ${NET_POSIX})
-target_include_directories(comp_core PUBLIC ${FW}/core/include ${FW}/common ${FW}/host)
+target_include_directories(comp_core PUBLIC ${FW}/core/include ${FW}/common ${FW}/host ${FW}/third_party/monocypher)
 target_link_libraries(comp_core PUBLIC comp_mbedtls m)
 
 # the device's file system code (platform/vfs_fatfs.c + FatFs) on a RAM disk

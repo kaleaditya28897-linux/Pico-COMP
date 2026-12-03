@@ -4,6 +4,7 @@
 
 #include "comp/keys.h"
 #include "comp/term.h"
+#include "comp/util.h"
 #include "comp/vt.h"
 
 enum { S_GROUND, S_ESC, S_CSI, S_OSC, S_CHARSET };
@@ -336,7 +337,7 @@ void vt_feed(vt_t *t, const void *data, size_t n)
                     t->cx = t->cols - 1;
             } else if (c == 0x07)
                 ;                            /* bell: the app may beep */
-            else if (c >= 0xC2 && c <= 0xF4) {
+            else if (!t->cp437 && c >= 0xC2 && c <= 0xF4) {
                 t->utf8_need = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
                 t->utf8_cp = c & (c >= 0xF0 ? 0x07 : c >= 0xE0 ? 0x0F : 0x1F);
             } else if (c >= 0x20 && c != 0x7F)
@@ -460,6 +461,8 @@ int vt_key(const vt_t *t, int key, char *out, int n)
                     b[0] = 0x1b;
                     b[1] = (char)base;
                     b[2] = 0;
+                } else if (base >= 0x80 && !t->cp437) {
+                    cp437_to_utf8((const char *)&(char){(char)base}, 1, b, sizeof b);   /* a CP437 letter as UTF-8 */
                 } else {
                     b[0] = (char)base;
                     b[1] = 0;
