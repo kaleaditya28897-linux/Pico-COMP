@@ -2,11 +2,16 @@
 #include "comp/app.h"
 #include "comp/util.h"
 
-extern const app_t app_menu, app_help, app_write;
+extern const app_t app_menu, app_help, app_write, app_files, app_todo, app_cal, app_notes, app_settings;
 
 const app_t *const app_list[] = {
     &app_menu,
     &app_write,
+    &app_notes,
+    &app_todo,
+    &app_cal,
+    &app_files,
+    &app_settings,
     &app_help,
 };
 const int app_count = COUNT(app_list);
