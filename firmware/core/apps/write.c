@@ -18,7 +18,8 @@ typedef struct {
     tedit_t te;
     char mem[WRITE_MAX];
 } wstate_t;
-static wstate_t *W;                   /* in the app arena while Write is in front */
+static wstate_t *W;
+_Static_assert(sizeof(wstate_t) <= APP_ARENA, "must fit the app arena");                   /* in the app arena while Write is in front */
 #define te (W->te)
 static size_t saved_cur;              /* cursor, restored when the same document comes back */
 static char path[VFS_PATH_MAX];       /* "" = untitled */

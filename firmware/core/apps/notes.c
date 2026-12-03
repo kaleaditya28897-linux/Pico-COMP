@@ -32,6 +32,7 @@ typedef struct {           /* in the app arena while Notes is in front */
     char mem[NOTE_MAX];
 } nstate_t;
 static nstate_t *N;
+_Static_assert(sizeof(nstate_t) <= APP_ARENA, "must fit the app arena");
 #define notes (N->notes)
 #define shown (N->shown)
 #define te (N->te)

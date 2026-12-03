@@ -44,6 +44,7 @@ typedef struct {     /* in the app arena (basic_init) */
     char spool[SPOOL][SLEN];
 } bmem_t;
 static bmem_t *M;
+_Static_assert(sizeof(bmem_t) <= APP_ARENA, "must fit the app arena");
 #define pool (M->pool)
 #define lines (M->lines)
 #define vars (M->vars)

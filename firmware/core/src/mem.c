@@ -1,4 +1,5 @@
 /* App arena and scratch buffer (see mem.h). */
+#include <stdlib.h>
 #include <string.h>
 
 #include "comp/mem.h"
@@ -14,7 +15,7 @@ void *app_mem(size_t n)
     if (n > APP_ARENA - used) {
         sys_log("app_mem: %u bytes wanted, %u free", (unsigned)n, (unsigned)(APP_ARENA - used));
         sys_reboot(false);
-        return NULL;
+        abort();                     /* sys_reboot does not return on the device */
     }
     void *p = arena + used;
     used += n;
