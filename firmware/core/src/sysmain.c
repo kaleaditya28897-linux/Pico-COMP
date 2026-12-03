@@ -54,6 +54,18 @@ void app_status(const char *msg)
     status_until = sys_ms() + 3000;
 }
 
+/* Instant resume: the program in front is kept in the settings ("resume_app", written with
+ * them at standby, low battery and power off), and "Start in: where I left off" opens it again at
+ * the next start. The programs keep their own place (last document, sheet, note). Sync and the USB
+ * drive are not resumed: they would open the device to a network or a computer unasked. */
+static void remember_front(void)
+{
+    const char *id = front->id;
+    if (!strcmp(id, "sync") || !strcmp(id, "usbdrive") || !strcmp(id, "help"))
+        id = "menu";
+    cfg_set("resume_app", id);
+}
+
 static void switch_to(const app_t *a, const char *arg, bool remember)
 {
     if (!a)
@@ -74,6 +86,7 @@ static void switch_to(const app_t *a, const char *arg, bool remember)
         app_mem_reset();
     }
     front = a;
+    remember_front();
     footer[0] = 0;
     term_cursor(-1, -1);
     if (a->enter)
@@ -268,7 +281,14 @@ void comp_init(void)
     need_redraw = true;
     cfg_load();
     apply_scheme(cfg_get_int("scheme", 0));
-    const char *start = cfg_get("start_app", "menu");
+    char start[24];
+    str_copy(start, cfg_get("start_app", "last"), sizeof start);
+    if (!strcmp(start, "last")) {
+        /* forgotten until the program is up again, so one that cannot start is not retried */
+        str_copy(start, cfg_get("resume_app", "menu"), sizeof start);
+        cfg_set("resume_app", "menu");
+        cfg_save();
+    }
     switch_to(app_find(start) ? app_find(start) : app_find("menu"), NULL, false);
     last_tick = last_key = sys_ms();
 }

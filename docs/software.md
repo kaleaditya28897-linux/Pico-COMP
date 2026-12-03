@@ -36,6 +36,11 @@ tested on a PC.
   answers its PINGs and Matrix keeps syncing with the screen off.
 - Standby: Fn+F12, the power key, or the "Screen off after" setting. The panel's 5 V is switched off
   and the loop sleeps until a key or an event. Sync keeps the machine awake while it serves.
+- Resume: standby keeps everything in RAM, so the screen comes back exactly as it was. After a
+  power-off (Settings > "Switch off", or an empty battery) the next start opens the program that was
+  in front, and Write, Sheet, Cards and Notes reopen the document, sheet, file or note that was open
+  (Settings > "Start in": "Where I left off", the default). Sync and the USB drive are never reopened
+  by themselves. A program that fails to start is not retried: the next start shows the Menu.
 - Dialogs (`ui.h`): prompt, password, confirm, message, choose, file picker. They are drawn by the
   main loop on top of the program.
 - Global hotkeys live in one table, `core/src/hotkeys.c`. The Help screen and the printed sticker

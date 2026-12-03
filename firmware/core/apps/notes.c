@@ -131,6 +131,7 @@ static void open_note(const char *p)
     outline = str_ends(p, ".otl");
     te.wrap = !outline;
     editing = true;
+    cfg_set("notes_open", path);         /* reopened after a restart (instant resume) */
     app_redraw();
 }
 
@@ -148,6 +149,7 @@ static void close_note(void)
         te.modified = false;
     }
     editing = false;
+    cfg_set("notes_open", "");
     reload();
 }
 
@@ -391,6 +393,12 @@ static void notes_enter(const char *arg)
         open_note(path);
         if (saved_cur <= te_len(&te))
             te_goto(&te, saved_cur);
+    } else {                                 /* after a restart: the note that was open */
+        char last[VFS_PATH_MAX];
+        str_copy(last, cfg_get("notes_open", ""), sizeof last);
+        vfs_entry_t e;
+        if (*last && vfs_stat(last, &e) == 0)
+            open_note(last);
     }
 }
 

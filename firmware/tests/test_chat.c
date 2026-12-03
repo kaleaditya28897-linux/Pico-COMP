@@ -188,6 +188,15 @@ static bool server_said_now(const char *want)
 }
 
 /* rows on screen that contain text */
+/* real time passes too: the servers answer in their own time */
+static void mx_wait(int ms)
+{
+    for (int i = 0; i < ms / 5; i++) {
+        run(1);
+        usleep(4000);
+    }
+}
+
 static int rows_with(const char *text)
 {
     int n = 0;
@@ -360,7 +369,8 @@ TEST(chat_matrix)
     keys("/connect\n");
     CHECK(client_sent("sync initial"));
     CHECK(open_window("Matrix Lobby"));
-    run(20);
+    CHECK(wait_screen("Welcome to the caf", 5000));
+    mx_wait(500);                                /* time for a second copy to show, if any did */
     CHECK(rows_with("Welcome to the caf") == 1);
     /* signing out */
     key(KEY_F9);
@@ -421,14 +431,6 @@ static void mx_debug(void)
     if (system(c)) {
     }
     open_window("Matrix Secret");
-}
-
-static void mx_wait(int ms)
-{
-    for (int i = 0; i < ms / 5; i++) {
-        run(1);
-        usleep(4000);
-    }
 }
 
 /* Matrix end-to-end encryption against real Olm/Megolm peers (vodozemac in matrix_server.py --e2e;

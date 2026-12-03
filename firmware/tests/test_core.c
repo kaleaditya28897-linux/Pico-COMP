@@ -136,3 +136,36 @@ TEST(dialog_prompt_and_confirm)
     CHECK(got_yes == 0);
     CHECK(!ui_dialog_active());
 }
+
+TEST(resume_after_power_off)
+{
+    app_open("notes", NULL);
+    run(3);
+    key('n');
+    keys("resume\n");
+    keys("half a thought");
+    CHECK(cfg_get("notes_open", "")[0] != 0);
+    app_save_all();                             /* what power off and low battery do */
+    comp_init();                                /* the next start */
+    run(3);
+    CHECK(app_front() == app_find("notes"));
+    CHECK(screen_has("half a thought"));
+    CHECK_EQ_STR(cfg_get("resume_app", ""), "notes");
+    key(KEY_ESC);
+    CHECK_EQ_STR(cfg_get("notes_open", "x"), "");
+    /* the USB drive is not opened again by itself */
+    app_open("usbdrive", NULL);
+    run(3);
+    app_save_all();
+    comp_init();
+    run(3);
+    CHECK(app_front() == app_find("menu"));
+    /* "Start in" other than "where I left off" wins */
+    app_open("todo", NULL);
+    run(3);
+    cfg_set("start_app", "cal");
+    app_save_all();
+    comp_init();
+    run(3);
+    CHECK(app_front() == app_find("cal"));
+}

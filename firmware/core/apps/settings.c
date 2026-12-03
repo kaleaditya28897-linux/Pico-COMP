@@ -40,8 +40,9 @@ static const int standby_min[] = {1, 2, 5, 10, 30, 0};
 static const char *const printers[] = {"Serial port (JST-SH)", "USB printer", "File (/emmc/print)"};
 static const char *const printer_ids[] = {"serial", "usb", "file"};
 static const char *const bauds[] = {"9600", "19200", "38400", "57600", "115200"};
-static const char *const starts[] = {"Menu", "Write", "To-do", "Calendar"};
-static const char *const start_ids[] = {"menu", "write", "todo", "cal"};
+static const char *const starts[] = {"Where I left off", "Menu", "Write", "To-do", "Calendar"};
+static const char *const start_ids[] = {"last", "menu", "write", "todo", "cal"};
+static int index_of(const char *const *ids, int n, const char *v);
 
 static void value(item_t i, char *out, size_t n)
 {
@@ -79,7 +80,7 @@ static void value(item_t i, char *out, size_t n)
     case S_BAUD: snprintf(out, n, "%d", cfg_get_int("print_baud", 9600)); break;
     case S_PAGE: snprintf(out, n, "%d x %d", cfg_get_int("print_lines", 66), cfg_get_int("print_cols", 80)); break;
     case S_LABEL: snprintf(out, n, "%d x %d", cfg_get_int("label_lines", 6), cfg_get_int("label_cols", 34)); break;
-    case S_START: str_copy(out, cfg_get("start_app", "menu"), n); break;
+    case S_START: str_copy(out, starts[index_of(start_ids, COUNT(start_ids), cfg_get("start_app", "last"))], n); break;
     case S_OWNER: str_copy(out, cfg_get("owner", ""), n); break;
     case S_STORAGE: {
         long long e = vfs_free("/emmc"), s = sys_sd_present() ? vfs_free("/sd") : -1;
@@ -338,7 +339,7 @@ static void activate(item_t i)
     case S_BAUD: ui_choose("Serial printer speed", bauds, COUNT(bauds), 0, baud_cb, NULL); break;
     case S_PAGE: value(i, v, sizeof v); ui_prompt("Page (lines x columns)", v, page_cb, NULL); break;
     case S_LABEL: value(i, v, sizeof v); ui_prompt("Label (lines x columns, top to top)", v, label_cb, NULL); break;
-    case S_START: ui_choose("Start in", starts, COUNT(starts), index_of(start_ids, 4, cfg_get("start_app", "menu")), start_cb, NULL); break;
+    case S_START: ui_choose("Start in", starts, COUNT(starts), index_of(start_ids, COUNT(start_ids), cfg_get("start_app", "last")), start_cb, NULL); break;
     case S_OWNER: ui_prompt("Owner name", cfg_get("owner", ""), owner_cb, NULL); break;
     case S_ABOUT:
         ui_message("Pico-COMP " COMP_VERSION "\nA text-only portable in the spirit of the TRS-80 Model 100.\n"

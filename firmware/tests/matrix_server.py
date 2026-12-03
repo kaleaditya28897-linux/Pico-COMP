@@ -46,6 +46,11 @@ def out(*a):
     print(*a, flush=True)
 
 
+def seg(path, i):
+    """Path segment i, unescaped after splitting: session IDs may contain '/' (sent as %2F)."""
+    return urllib.parse.unquote(path.split('/')[i])
+
+
 def b64(b):
     return base64.b64encode(b).decode().rstrip('=')
 
@@ -219,6 +224,16 @@ def sec_timeline():
     return [old_msg] + hello
 
 
+histories = {}
+
+
+def history(room, make):
+    """A room's past events, made once: like a real server, a later initial sync sends the same events."""
+    if room not in histories:
+        histories[room] = make()
+    return histories[room]
+
+
 def initial():
     deep = {'k': 1}
     for _ in range(30):
@@ -230,13 +245,13 @@ def initial():
         'rooms': {
             'join': {
                 '!lobby:' + S: joined(
-                    timeline=[ev('@bob:' + S, 'Welcome to the café, everyone'),
-                              ev(ME, 'my old message'),
-                              ev('@bob:' + S, 'line one\nline two')],
+                    timeline=history('lobby', lambda: [ev('@bob:' + S, 'Welcome to the café, everyone'),
+                                                      ev(ME, 'my old message'),
+                                                      ev('@bob:' + S, 'line one\nline two')]),
                     st=[state('m.room.name', {'name': 'Lobby'}), state('m.room.canonical_alias', {'alias': '#lobby:' + S})],
                     summary={'m.heroes': ['@bob:' + S], 'm.joined_member_count': 5}),
                 '!dm:' + S: joined(
-                    timeline=[ev('@carol:' + S, 'psst')],
+                    timeline=history('dm', lambda: [ev('@carol:' + S, 'psst')]),
                     summary={'m.heroes': ['@carol:' + S], 'm.joined_member_count': 2, 'm.invited_member_count': 0}),
                 SEC: joined(
                     timeline=sec_timeline(),
@@ -386,7 +401,7 @@ class H(BaseHTTPRequestHandler):
             return self.reply(200, {'algorithm': 'm.megolm_backup.v1.curve25519-aes-sha2', 'version': '7', 'count': 1,
                                     'etag': 'e', 'auth_data': {'public_key': backup_sk.public_key().to_base64()}})
         if E2E and p.startswith('/_matrix/client/v3/room_keys/keys/'):
-            room, sid = p.split('/')[6], p.split('/')[7]
+            room, sid = seg(u.path, 6), seg(u.path, 7)
             out('backup get', room, sid, qs.get('version'))
             return self.reply(200, backup[(room, sid)]) if (room, sid) in backup else self.not_found()
         self.reply(404, {'errcode': 'M_UNRECOGNIZED', 'error': 'Unrecognized request'})
@@ -531,7 +546,7 @@ class H(BaseHTTPRequestHandler):
         if not self.authed():
             return
         p = urllib.parse.unquote(u.path)
-        parts = p.split('/')
+        parts = [urllib.parse.unquote(x) for x in u.path.split('/')]   # IDs may hold an escaped '/'
         if '/send/m.room.message/' in p:
             room, txn = parts[5], parts[8]
             if not limited_once[0]:
