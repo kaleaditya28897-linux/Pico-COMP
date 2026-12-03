@@ -14,6 +14,7 @@ void link_poll(void);                         /* decodes received frames and dis
 void link_send(uint8_t type, const void *payload, size_t len);
 void link_send_frame(const uint8_t *frame, size_t n);
 uint32_t link_net_version(void);              /* 0 until the NET MCU said HELLO */
+bool link_net_outdated(void);                 /* its HELLO carried another link protocol */
 
 /* sys_ui.c */
 void platform_poll(void);                     /* link, USB, card detect: called from sys_key() */

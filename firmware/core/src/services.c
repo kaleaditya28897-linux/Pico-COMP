@@ -61,6 +61,40 @@ static void out(prn_t *p, const char *s, size_t n)
 
 static void outs(prn_t *p, const char *s) { out(p, s, strlen(s)); }
 
+static bool prn_open(prn_t *p, const char *title)
+{
+    p->ok = 1;
+    p->file = NULL;
+    const char *dest = print_destination();
+    if (!strcmp(dest, "file")) {
+        char path[VFS_PATH_MAX], name[48];
+        str_copy(name, title && *title ? vfs_basename(title) : "print", sizeof name);
+        snprintf(path, sizeof path, "%s/%s.prn", vfs_app_dir("print"), name);
+        p->file = vf_open(path, "w");
+        return p->file != NULL;
+    }
+    p->port = !strcmp(dest, "usb") ? PRN_USB : PRN_SERIAL;
+    return true;
+}
+
+int print_raw(const char *title, const char *text, size_t len)
+{
+    prn_t p;
+    if (!prn_open(&p, title))
+        return -1;
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++)
+        if (i == len || text[i] == '\n') {
+            out(&p, text + start, i - start);
+            if (i < len)
+                outs(&p, "\r\n");
+            start = i + 1;
+        }
+    if (p.file && vf_close(p.file))
+        p.ok = 0;
+    return p.ok ? 1 : -1;
+}
+
 int print_text(const char *title, const char *text, size_t len)
 {
     int cols = CLAMP(cfg_get_int("print_cols", 80), 20, 200);
@@ -69,17 +103,9 @@ int print_text(const char *title, const char *text, size_t len)
     int body = lines - 2 * margin - 2;                               /* footer and a gap */
     if (body < 4)
         body = 4;
-    prn_t p = {.ok = 1};
-    const char *dest = print_destination();
-    if (!strcmp(dest, "file")) {
-        char path[VFS_PATH_MAX], name[48];
-        str_copy(name, title && *title ? vfs_basename(title) : "print", sizeof name);
-        snprintf(path, sizeof path, "%s/%s.prn", vfs_app_dir("print"), name);
-        p.file = vf_open(path, "w");
-        if (!p.file)
-            return -1;
-    } else
-        p.port = !strcmp(dest, "usb") ? PRN_USB : PRN_SERIAL;
+    prn_t p;
+    if (!prn_open(&p, title))
+        return -1;
 
     int page = 0, row = 0;
     char line[256];

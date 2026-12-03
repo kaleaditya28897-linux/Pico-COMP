@@ -190,6 +190,10 @@ void sys_power_off(void)
         __wfi();
 }
 
+void sys_net_update(void) { link_send(MSG_NET_UPDATE, NULL, 0); }
+
+bool sys_net_outdated(void) { return link_net_outdated(); }
+
 void sys_reboot(bool to_usb_boot)
 {
     vfs_fatfs_unmount(VOL_EMMC);

@@ -4,3 +4,5 @@
 -Icommon
 -Ihost
 -D_DEFAULT_SOURCE
+-Ithird_party/monocypher
+-DCOMP_TESTS_DIR="tests"

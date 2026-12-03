@@ -24,7 +24,7 @@
 #define LINK_SOCKETS 8
 #define LINK_WINDOW 2048
 #define LINK_DATA_CHUNK 240          /* socket bytes per SOCK_DATA frame (plus the id) */
-#define LINK_PROTOCOL 3              /* bump on any change below; HELLO carries it */
+#define LINK_PROTOCOL 4              /* bump on any change below; HELLO carries it */
 
 typedef enum {
     /* NET -> UI */
@@ -61,6 +61,7 @@ typedef enum {
     MSG_KEY_RESCAN = 0x4B,     /* resend the keys that are held (after the UI restarts) */
     MSG_SOCK_STARTTLS = 0x4C,  /* u8 id, u8 tls mode, u32 UI clock, host name: an open plain socket
                                   becomes TLS; SOCK_STATE OPEN again after the handshake */
+    MSG_NET_UPDATE = 0x4D,     /* the NET MCU restarts into its USB bootloader (USB-C port 2) */
 
     /* both ways */
     MSG_SOCK_DATA = 0x80,      /* u8 id, bytes */

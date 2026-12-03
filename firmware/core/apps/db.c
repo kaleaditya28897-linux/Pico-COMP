@@ -626,6 +626,84 @@ static void print_db(void)
     app_status(print_text(vfs_basename(path), buf, n) >= 0 ? "Printed" : "Printer not ready");
 }
 
+/* address labels: the name, then the address lines, each label exactly label_lines tall */
+static void print_labels(void)
+{
+    int ll = CLAMP(cfg_get_int("label_lines", 6), 3, 40), lc = CLAMP(cfg_get_int("label_cols", 34), 10, 200);
+    size_t cap, n = 0;
+    char *buf = scratch(&cap);
+    static const char *const parts[] = {"company", "organi", "addr", "street", "city", "town", "state", "zip", "post", "country"};
+    int from = card ? list.sel : 0, to = card ? list.sel + 1 : nshown, count = 0;
+    int name_f = field_index("Name");
+    for (int i = from; i < to && i >= 0 && n + (size_t)(ll * (lc + 1)) + 4 < cap; i++) {
+        int r = D->shown[i];
+        char lines[12][80];                     /* (a label has room for a few lines only) */
+        int nl = 0, maxl = MIN(ll, 12);
+        char v[256];
+        if (name_f >= 0) {
+            get_field(r, name_f, v, sizeof v);
+            if (v[0])
+                str_copy(lines[nl++], v, sizeof lines[0]);
+        }
+        for (int f = 0; f < nfields && nl < maxl; f++) {
+            bool want = false;
+            char low[24];
+            str_copy(low, fields[f], sizeof low);
+            for (char *c = low; *c; c++)
+                *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+            for (size_t k = 0; k < COUNT(parts); k++)
+                if (strstr(low, parts[k]))
+                    want = true;
+            if (!want || f == name_f)
+                continue;
+            get_field(r, f, v, sizeof v);
+            /* "12 High St, Springfield, 12345": a line per part when it is too wide */
+            for (char *p = v; *p && nl < maxl;) {
+                char *comma = strstr(p, ", ");
+                if (strlen(p) <= (size_t)lc || !comma) {
+                    str_copy(lines[nl++], p, sizeof lines[0]);
+                    break;
+                }
+                *comma = 0;
+                str_copy(lines[nl++], p, sizeof lines[0]);
+                p = comma + 2;
+            }
+        }
+        if (nl < 2)
+            continue;                           /* no address: no label */
+        for (int k = 0; k < ll; k++) {
+            if (k < nl && k < ll - 1)            /* the last line stays blank: the gap */
+                n += (size_t)snprintf(buf + n, cap - n, "%.*s", lc, lines[k]);
+            buf[n++] = '\n';
+        }
+        count++;
+    }
+    if (!count) {
+        app_status("No cards with an address to print");
+        return;
+    }
+    char m[64];
+    snprintf(m, sizeof m, print_raw("labels", buf, n) >= 0 ? "Printed %d labels" : "Printer not ready", count);
+    app_status(m);
+}
+
+static void print_cb(int i, void *ctx)
+{
+    (void)ctx;
+    if (i == 0)
+        print_db();
+    else if (i == 1)
+        print_labels();
+}
+
+static void print_menu(void)
+{
+    static const char *items[2];
+    items[0] = card ? "Print this card" : "Print the list (the cards shown)";
+    items[1] = card ? "Print an address label for it" : "Print address labels (the cards shown)";
+    ui_choose("Print", items, 2, 0, print_cb, NULL);
+}
+
 static void db_key(int key)
 {
     if (card) {
@@ -646,7 +724,7 @@ static void db_key(int key)
         case KEY_PGUP: if (list.sel > 0) list.sel--; break;
         case KEY_PGDN: if (list.sel < nshown - 1) list.sel++; break;
         case KEY_DELETE: ui_confirm("Delete this card?", delete_cb, NULL); return;
-        case KEY_CTRL_('p'): print_db(); return;
+        case KEY_CTRL_('p'): print_menu(); return;
         default: return;
         }
         app_redraw();
@@ -712,7 +790,7 @@ static void db_key(int key)
         if (is_contacts())
             ui_prompt("Export all contacts to", "contacts.vcf", export_cb, NULL);
         return;
-    case KEY_CTRL_('p'): print_db(); return;
+    case KEY_CTRL_('p'): print_menu(); return;
     default:
         if (KEY_IS_CHAR(key) && strlen(search) < sizeof search - 1) {
             size_t l = strlen(search);

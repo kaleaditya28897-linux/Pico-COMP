@@ -3,10 +3,10 @@
 
 /* GPIO map of the main board (hardware/mainboard/gen_pcb.py is the source of truth).
  *
- * Firmware updates: one .uf2 on the UI MCU (USB-C, BOOTSEL drive mode via an "update" hotkey,
- * reset_usb_boot(), or a double tap of the pinhole RESET button). The UI image carries the NET MCU
- * image and writes it over SWD (UI_PIN_NET_SWCLK/SWDIO) when the NET version differs. The NET MCU's
- * own USB is on USB-C port 2 (J14, factory / recovery flashing).
+ * Firmware updates: the UI MCU through USB-C port 1 (BOOTSEL drive mode from Settings,
+ * reset_usb_boot(), or a double tap of the pinhole RESET button); the NET MCU through its own USB on
+ * USB-C port 2 (J14): Settings sends MSG_NET_UPDATE, or hold its BOOTSEL for the first flash. The SWD
+ * lines (UI_PIN_NET_SWCLK/SWDIO) are wired for a future UI-driven NET reflash; nothing uses them yet.
  *
  * Buttons (right wall):
  *  - POWER (SW5): pulls the BQ25798's QON and UI GPIO37 low through a dual diode. Short press: firmware

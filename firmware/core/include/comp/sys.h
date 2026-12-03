@@ -38,6 +38,8 @@ typedef struct {
 battery_t sys_battery(void);
 void sys_power_off(void);               /* ship mode via the charger: the pack is disconnected */
 void sys_reboot(bool to_usb_boot);
+void sys_net_update(void);              /* the NET MCU restarts as a USB drive on USB-C port 2 */
+bool sys_net_outdated(void);            /* the NET MCU's firmware speaks an older link protocol */
 
 /* storage roots: "/emmc" (internal 64 GB) and "/sd" (card, may be absent) */
 bool sys_sd_present(void);

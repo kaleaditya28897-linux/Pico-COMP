@@ -139,6 +139,8 @@ battery_t sys_battery(void)
 }
 
 void sys_power_off(void) { sys_log("power off (ship mode)"); }
+void sys_net_update(void) { sys_log("NET MCU: USB update mode"); }
+bool sys_net_outdated(void) { return false; }
 void sys_reboot(bool usb) { sys_log("reboot%s", usb ? " to USB boot" : ""); }
 bool sys_sd_present(void) { return true; }
 

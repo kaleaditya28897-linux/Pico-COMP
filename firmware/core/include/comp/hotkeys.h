@@ -1,5 +1,5 @@
 /* Global hotkeys: the one table behind the dispatcher, the Help screen and the printed sticker
- * (`comp_sim --sticker` writes docs/hotkey-sticker.md). App-specific keys are shown in each app's
+ * (`comp_sim --sticker > docs/hotkey-sticker.md`). App-specific keys are shown in each app's
  * hotkey bar instead. */
 #ifndef COMP_HOTKEYS_H
 #define COMP_HOTKEYS_H

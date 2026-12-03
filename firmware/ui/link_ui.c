@@ -2,6 +2,7 @@
  * are decoded in the main loop; frames are sent directly (2 Mbit/s: 255 bytes take 1.3 ms). */
 #include <string.h>
 
+#include "comp/app.h"
 #include "comp/keymap.h"
 #include "comp/keys.h"
 #include "comp/sys.h"
@@ -60,14 +61,20 @@ void link_send(uint8_t type, const void *payload, size_t len)
 
 uint32_t link_net_version(void) { return net_version; }
 
+static bool net_outdated;
+bool link_net_outdated(void) { return net_outdated; }
+
 static void dispatch(uint8_t type, const uint8_t *p, size_t len)
 {
     switch (type) {
     case MSG_HELLO:
         if (len >= 5) {
             net_version = link_u32(p + 1);
-            if (p[0] != LINK_PROTOCOL)
+            net_outdated = p[0] != LINK_PROTOCOL;
+            if (net_outdated) {
                 sys_log("link: NET MCU speaks protocol %d, this firmware %d: update the NET firmware", p[0], LINK_PROTOCOL);
+                app_status("The network chip needs its firmware update: see Settings");
+            }
         }
         break;
     case MSG_KEY:

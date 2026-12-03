@@ -10,9 +10,10 @@ display driven in 80-column text mode (amber, green or white on black), a week o
 18650 pack, and Wi-Fi for mail, chat and file sync. Everything is programmed in C on the RP2350's RISC-V
 cores, and every board, case part and keycap is generated from scripts in this repository.
 
-> **Status (Nov 2026):** both boards, the switch plate, keycaps and battery spec are ready to order. The
-> main board is routed and passes ERC, DRC (with schematic parity) and a power-copper audit; the case
-> prints wait for the measured battery pack and display. Firmware: display driver and project skeleton.
+> **Status (Dec 2026):** the boards are being manufactured. The main board is routed and passes ERC, DRC
+> (with schematic parity) and a power-copper audit; the case prints wait for the measured battery pack
+> and display. The firmware is feature-complete and tested in the PC simulator; it has not yet run on
+> the real boards.
 
 | Part | State |
 |---|---|
@@ -21,7 +22,7 @@ cores, and every board, case part and keycap is generated from scripts in this r
 | Keycaps (75) | Print-ready STEP/STL with debossed legends + inlays |
 | Main board (6 layers) | Routed, ERC 0 / DRC 0 / power audit pass, fab package + order sheet in `hardware/fab/mainboard/` |
 | Case | Parametric FreeCAD assembly, printable parts, no interferences |
-| Firmware | Builds for both MCUs; HSTX DVI text driver (untested on hardware) |
+| Firmware | All programs written; 74 simulator tests pass (ASan/UBSan); awaiting bring-up on the boards |
 
 ---
 
@@ -44,8 +45,12 @@ cores, and every board, case part and keycap is generated from scripts in this r
   turn on, hold 10 s for a hardware power cycle) and a system-reset pinhole that resets both MCUs.
 - **I/O:** serial printer port (JST-SH, UART with RTS/CTS), expansion header (6 GPIO + I2C/SPI),
   piezo beeper.
-- **Software (planned):** text editor, spreadsheet, database, mail, IM (IRC/Matrix), file sync web
-  page, scheduler, todo, BASIC calculator, SSH/terminal, Gopher/Gemini, RSS, games. See `intent.md`.
+- **Software:** text editor, notes and journal, to-do, calendar with alarms, spreadsheet, card-file
+  database and address book (vCard, label printing), BASIC calculator, world clock and timers, time
+  tracker, games, typing tutor; e-mail (IMAP/SMTP), IRC chat, RSS/Atom feeds, a Gemini/Gopher/web
+  browser, SSH and Telnet, a file-sync web page; serial terminal with XMODEM, USB drive mode, data
+  logger, printing to serial/USB printers. TLS and certificate checks run on the network MCU. See
+  `docs/software.md`.
 
 ## Architecture
 
@@ -73,21 +78,29 @@ Two RP2350s split the work so the UI never stalls on the network:
 
 ## Firmware updates
 
-- **Normal update:** connect USB-C port 1 to a computer. An "update firmware" hotkey (or
+- **UI MCU:** connect USB-C port 1 to a computer. Settings > "Update firmware" (or
   `picotool reboot -u`) puts the UI MCU into the RP2350 USB bootloader, where it appears as a drive. Copy
-  one `.uf2`. The UI image carries the NET MCU firmware and rewrites it over SWD when the version differs.
+  `comp_ui.uf2` onto it.
+- **NET MCU:** Settings > "Update the network chip" restarts it as a USB drive on USB-C port 2; copy
+  `comp_net.uf2` onto it, then switch off and on. The first time (or after a failed update) hold the NET
+  MCU's BOOTSEL button while plugging in USB-C port 2. Both images must come from the same build; the UI
+  warns when the NET firmware is older.
 - **Recovery:** double-tap the system-reset button through the pinhole in the right side wall, which
   brings up the USB update drive (`pico_bootsel_via_double_reset`). If anything hangs, hold the power
   button for 10 s: the charger power-cycles the whole machine. BOOTSEL buttons inside the case are the last
   resort.
-- **NET MCU direct:** USB-C port 2.
 
 ## Repository layout
 
 ```
 firmware/            C firmware (Pico SDK, RISC-V)
-  ui/                UI MCU: HSTX DVI text driver, font, main
-  net/               NET MCU (stub)
+  core/              the portable system (src/) and every program (apps/)
+  ui/                UI MCU: HSTX DVI text driver, eMMC/SD/USB drivers, link
+  net/               NET MCU: keyboard scan, charger, Wi-Fi (lwIP) and TLS (mbedTLS)
+  platform/          vfs on FatFs, sockets over the link
+  host/              the PC simulator (comp_sim) and test runners
+  tests/             program and system tests, with Python test servers
+  third_party/       FatFs, Monocypher
   common/            link protocol, pin map
   boards/            pico_comp.h board header (16 MB flash, per-target RP2350A/B)
 hardware/
@@ -98,7 +111,7 @@ hardware/
   fab/               fabrication packages and order sheets
   placement.py       where the boards sit in the case
 docs/                architecture, hardware plan, routing guide, case dimensions
-tools/               font converter
+tools/               font converter, CA bundle and keymap generators
 ```
 
 ## Building the firmware
@@ -116,6 +129,15 @@ cmake --build build --target comp_ui     # rebuild one target
 
 Firmware is C11 only. The board header `firmware/boards/pico_comp.h` describes this hardware; the UI
 target is built for the RP2350B package (`PICO_RP2350A=0`).
+
+The same programs run on a PC, which is how they are developed and tested:
+
+```sh
+CC=clang cmake -S firmware/host -B build-host -G Ninja && cmake --build build-host
+./build-host/comp_sim                    # the whole machine in an 80 x 30 terminal
+./build-host/comp_tests                  # program tests (also: link_tests, fatfs_tests)
+./build-host/comp_sim --sticker > docs/hotkey-sticker.md   # the hotkey sticker
+```
 
 ## Hardware
 
@@ -177,13 +199,13 @@ custom Li-ion packs); the files are standard and work with any fab.
 
 - Measure the display module (thickness, outline) and the HDMI cable; adjust the lid.
 - Size the battery bay to the delivered pack.
-- Firmware: key scanner, UART link, eMMC (PIO SD/MMC) and USB host drivers, NET reflash over SWD,
-  file system, apps; power key (GPIO37) and power-off via the charger's ship mode (SDRV_CTRL = 10),
-  charge-current limit (<= 2 A, the BAT copper is sized for it).
+- Firmware bring-up on the real boards: DVI timing on the panel, eMMC/SD timing, charger settings
+  (charge current <= 2 A, the BAT copper is sized for it), Wi-Fi, keyboard matrix, power key and ship
+  mode. Everything else is tested in the simulator (`docs/software.md`).
 
 ## Credits
 
-Designed by Aditya Kale. Terminus font (SIL OFL 1.1). Built on the Raspberry Pi Pico SDK, KiCad,
-FreeCAD and Freerouting.
+Designed by Aditya Kale. Terminus font (SIL OFL 1.1). Built on the Raspberry Pi Pico SDK (with lwIP,
+mbedTLS, TinyUSB), FatFs, Monocypher (CC0), KiCad, FreeCAD and Freerouting.
 
 © 2026 Aditya Kale. Licensed under the GNU General Public License v3.0, see [LICENSE](LICENSE).

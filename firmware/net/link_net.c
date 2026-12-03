@@ -6,6 +6,7 @@
 #include "hardware/irq.h"
 #include "hardware/sync.h"
 #include "hardware/uart.h"
+#include "pico/bootrom.h"
 #include "net_fw.h"
 #include "pico/stdlib.h"
 #include "pins.h"
@@ -74,6 +75,9 @@ static void dispatch(uint8_t type, const uint8_t *p, size_t len)
     case MSG_PING: hello(); break;
     case MSG_POWER_OFF: power_off(); break;
     case MSG_KEY_RESCAN: keyscan_rescan(); break;
+    case MSG_NET_UPDATE:                         /* a firmware update through USB-C port 2 */
+        rom_reset_usb_boot_extra(-1, 0, false);
+        break;
     case MSG_CHARGE_LIMIT:
         if (len >= 4)
             power_set_limits(link_u16(p), link_u16(p + 2));

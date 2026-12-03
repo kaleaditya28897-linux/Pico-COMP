@@ -84,3 +84,28 @@ TEST(db_custom_fields)
     slurp("/emmc/books.db", buf, sizeof buf);
     CHECK_EQ_STR(buf, "#fields Title|Author|Year\n\nTitle: Dune\nAuthor: Herbert\n\n");
 }
+
+TEST(cards_labels)
+{
+    cfg_set("printer", "file");
+    cfg_set("label_lines", "5");
+    cfg_set("label_cols", "20");
+    const char *db = "#fields Name|Phone|Email|Address|Birthday|Notes\n\n"
+                     "Name: Ada Lovelace\nAddress: 12 St James's Square, London, SW1Y 4JH\n\n"
+                     "Name: No Address\nPhone: 123\n\n"
+                     "Name: Bob Ross\nAddress: 1 Easel Way\n\n";
+    vfs_write_all("/emmc/contacts.db", db, strlen(db));
+    app_open("db", "/emmc/contacts.db");
+    run(2);
+    key(KEY_CTRL_('p'));
+    run(1);
+    CHECK(select_item("Print address labels"));
+    key(KEY_ENTER);
+    run(2);
+    CHECK(screen_has("Printed 2 labels"));
+    char out[400];
+    long n = vfs_read_all("/emmc/print/labels.prn", out, sizeof out - 1);
+    out[n > 0 ? n : 0] = 0;
+    CHECK_EQ_STR(out, "Ada Lovelace\r\n12 St James's Square\r\nLondon, SW1Y 4JH\r\n\r\n\r\n"
+                      "Bob Ross\r\n1 Easel Way\r\n\r\n\r\n\r\n");
+}

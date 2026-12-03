@@ -14,6 +14,8 @@ const char *clip_get(size_t *len);
  * "printer" = serial | usb | file (file: /emmc/print/<title>.txt). Returns pages printed or -1. */
 int print_text(const char *title, const char *text, size_t len);
 const char *print_destination(void);
+/* the text as it is (LF -> CR LF, no pages or footers): labels and other pre-formatted output */
+int print_raw(const char *title, const char *text, size_t len);
 
 /* the radio: on while any user needs it, off a minute after the last one lets go (battery) */
 enum { NET_WEB = 1, NET_CHAT = 2, NET_MAIL = 4, NET_FEEDS = 8, NET_SYNC = 16 };

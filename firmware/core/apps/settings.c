@@ -15,14 +15,16 @@
 #include "comp/version.h"
 
 typedef enum {
-    S_DATE, S_TIME, S_TZ, S_SCHEME, S_STANDBY, S_BEEP, S_WIFI, S_NTP, S_PRINTER, S_BAUD, S_PAGE, S_START,
-    S_OWNER, S_STORAGE, S_BATTERY, S_ABOUT, S_UPDATE, S_OFF, S_COUNT
+    S_DATE, S_TIME, S_TZ, S_SCHEME, S_STANDBY, S_BEEP, S_WIFI, S_NTP, S_PRINTER, S_BAUD, S_PAGE, S_LABEL, S_START,
+    S_OWNER, S_STORAGE, S_BATTERY, S_ABOUT, S_UPDATE, S_NETUPDATE, S_OFF, S_COUNT
 } item_t;
 
 static const char *const labels[S_COUNT] = {
     "Date", "Time", "Time zone (UTC offset)", "Colours", "Screen off after", "Beeps", "Wi-Fi network",
     "Set the clock from the internet", "Printer", "Serial printer speed", "Page size (lines x columns)",
-    "Start in", "Owner name", "Storage", "Battery", "About", "Update firmware (USB drive mode)", "Switch off",
+    "Label size (lines x columns)",
+    "Start in", "Owner name", "Storage", "Battery", "About", "Update firmware (USB drive mode)",
+    "Update the network chip (USB-C port 2)", "Switch off",
 };
 
 static ui_list_t list = {.count = S_COUNT};
@@ -76,6 +78,7 @@ static void value(item_t i, char *out, size_t n)
     case S_PRINTER: str_copy(out, cfg_get("printer", "serial"), n); break;
     case S_BAUD: snprintf(out, n, "%d", cfg_get_int("print_baud", 9600)); break;
     case S_PAGE: snprintf(out, n, "%d x %d", cfg_get_int("print_lines", 66), cfg_get_int("print_cols", 80)); break;
+    case S_LABEL: snprintf(out, n, "%d x %d", cfg_get_int("label_lines", 6), cfg_get_int("label_cols", 34)); break;
     case S_START: str_copy(out, cfg_get("start_app", "menu"), n); break;
     case S_OWNER: str_copy(out, cfg_get("owner", ""), n); break;
     case S_STORAGE: {
@@ -98,6 +101,7 @@ static void value(item_t i, char *out, size_t n)
         break;
     }
     case S_ABOUT: snprintf(out, n, "Pico-COMP %s", COMP_VERSION); break;
+    case S_NETUPDATE: snprintf(out, n, "%s", sys_net_outdated() ? "NEEDED" : ""); break;
     default: break;
     }
 }
@@ -219,6 +223,17 @@ static void page_cb(const char *s, void *ctx)
         ui_message("Use lines x columns, for example 66 x 80.");
 }
 
+static void label_cb(const char *s, void *ctx)
+{
+    (void)ctx;
+    int l, c;
+    if (s && sscanf(s, "%d x %d", &l, &c) == 2 && l >= 3 && l <= 40 && c >= 10 && c <= 200) {
+        cfg_set_int("label_lines", l);
+        cfg_set_int("label_cols", c);
+    } else if (s)
+        ui_message("Use lines x columns from the top of one label to the next, for example 6 x 34.");
+}
+
 static void wifi_pass_cb(const char *pass, void *ctx)
 {
     (void)ctx;
@@ -277,6 +292,17 @@ static void off_cb(bool yes, void *ctx)
     sys_power_off();
 }
 
+static void netupdate_cb(bool yes, void *ctx)
+{
+    (void)ctx;
+    if (!yes)
+        return;
+    sys_net_update();
+    ui_message("The network chip is now a USB drive on USB-C port 2 (the right one). Copy comp_net.uf2 onto "
+               "it. When the copy has finished, switch the Pico-COMP off and on again. Wi-Fi and the keyboard "
+               "are unavailable until then.");
+}
+
 static void update_cb(bool yes, void *ctx)
 {
     (void)ctx;
@@ -311,11 +337,16 @@ static void activate(item_t i)
         break;
     case S_BAUD: ui_choose("Serial printer speed", bauds, COUNT(bauds), 0, baud_cb, NULL); break;
     case S_PAGE: value(i, v, sizeof v); ui_prompt("Page (lines x columns)", v, page_cb, NULL); break;
+    case S_LABEL: value(i, v, sizeof v); ui_prompt("Label (lines x columns, top to top)", v, label_cb, NULL); break;
     case S_START: ui_choose("Start in", starts, COUNT(starts), index_of(start_ids, 4, cfg_get("start_app", "menu")), start_cb, NULL); break;
     case S_OWNER: ui_prompt("Owner name", cfg_get("owner", ""), owner_cb, NULL); break;
     case S_ABOUT:
         ui_message("Pico-COMP " COMP_VERSION "\nA text-only portable in the spirit of the TRS-80 Model 100.\n"
                    "Two RP2350 microcontrollers, 64 GB eMMC, Wi-Fi.\n(c) 2026 Aditya Kale. GPL-3.0.");
+        break;
+    case S_NETUPDATE:
+        ui_confirm("Restart the network chip as a USB drive on USB-C port 2 for its firmware update? The "
+                   "keyboard stops working until it restarts.", netupdate_cb, NULL);
         break;
     case S_UPDATE:
         ui_confirm("Restart as a USB drive for a firmware update? Copy comp_ui.uf2 onto it.", update_cb, NULL);

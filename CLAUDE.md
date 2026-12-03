@@ -10,7 +10,7 @@ Pico-COMP is a text-only, battery-powered portable inspired by the TRS-80 Model 
 - Single target after the first configure: `cmake --build build --target comp_ui` (or `comp_net`).
 - Needs the Pico SDK (`PICO_SDK_PATH`, default `~/pico-sdk`) and the RISC-V toolchain (`RISCV_TC`, default `~/toolchains/riscv`).
 - Platform is always `rp2350-riscv` (Hazard3 cores); the ARM cores are not used.
-- There are no tests or linter yet.
+- Host build (simulator + tests, ASan/UBSan): `CC=clang cmake -S firmware/host -B build-host -G Ninja && cmake --build build-host`, then `./build-host/comp_tests [name]`, `link_tests`, `fatfs_tests`. Run all three and both device builds before committing firmware. Software structure: `docs/software.md`.
 
 Rules:
 - **C only (C11, Pico SDK + CMake).** Don't introduce C++, MicroPython or other languages in firmware. The root `CMakeLists.txt` enables CXX/ASM only because the SDK requires them.
@@ -19,7 +19,7 @@ Rules:
 
 Architecture (two-MCU split):
 - **UI MCU** (`firmware/ui`): DVI display over HSTX, all apps, SD, printer/USB host, beeper.
-- **NET MCU** (`firmware/net`, currently a stub): Wi-Fi (Raspberry Pi RM2 / CYW43439 over PIO gSPI, clock on GPIO26 rather than the Pico 2 W's 29), BQ25798 charger over I2C, keyboard matrix scan. It forwards key events to UI. The UI MCU switches the panel's 5 V (TPS22917, GPIO27) for standby.
+- **NET MCU** (`firmware/net`): Wi-Fi (Raspberry Pi RM2 / CYW43439 over PIO gSPI, clock on GPIO26 rather than the Pico 2 W's 29), BQ25798 charger over I2C, keyboard matrix scan. It forwards key events to UI and runs TLS (mbedTLS) for the UI's sockets; the protocols themselves (mail, IRC, HTTP, SSH with Monocypher) run on the UI. The UI MCU switches the panel's 5 V (TPS22917, GPIO27) for standby.
 - The MCUs talk over UART with framed packets `[0xA5][type][len][payload][crc8]` defined in `firmware/common/link.h` (`comp_common` is a header-only INTERFACE library).
 - GPIO map for both MCUs: `firmware/common/pins.h` (must match `hardware/mainboard/gen_pcb.py`). UART0 is the MCU link on GPIO28/29, so the UI's printer port is UART1 on GPIO4-7.
 
