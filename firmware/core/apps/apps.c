@@ -2,7 +2,7 @@
 #include "comp/app.h"
 #include "comp/util.h"
 
-extern const app_t app_menu, app_help, app_write, app_files, app_todo, app_cal, app_notes, app_settings;
+extern const app_t app_menu, app_help, app_write, app_files, app_todo, app_cal, app_notes, app_settings, app_calc;
 
 const app_t *const app_list[] = {
     &app_menu,
@@ -10,6 +10,7 @@ const app_t *const app_list[] = {
     &app_notes,
     &app_todo,
     &app_cal,
+    &app_calc,
     &app_files,
     &app_settings,
     &app_help,
