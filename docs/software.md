@@ -33,7 +33,7 @@ tested on a PC.
   switch. There is no `malloc` in the core. Programs that keep running behind others (Chat) use
   static memory instead.
 - Background programs (`background = true`, only Chat today) are polled in standby too, so IRC
-  answers its PINGs with the screen off.
+  answers its PINGs and Matrix keeps syncing with the screen off.
 - Standby: Fn+F12, the power key, or the "Screen off after" setting. The panel's 5 V is switched off
   and the loop sleeps until a key or an event. Sync keeps the machine awake while it serves.
 - Dialogs (`ui.h`): prompt, password, confirm, message, choose, file picker. They are drawn by the
@@ -62,7 +62,7 @@ tested on a PC.
 | Sync | | web page for moving files to and from a computer or phone | |
 | Remote | | SSH and Telnet | `/emmc/remote/`, `/emmc/.ssh*` |
 | Browser | | Gemini, Gopher and HTTP/HTTPS as text; bookmarks, downloads | `/emmc/web/` |
-| Chat | Fn+F7 | IRC, connected in the background | |
+| Chat | Fn+F7 | IRC and Matrix, connected in the background | |
 | Terminal | | serial VT100 terminal with XMODEM | |
 | Logger | | records the expansion header's inputs to CSV | `/emmc/logs/` |
 | USB drive | | the eMMC and microSD as two USB drives on a computer | |
@@ -82,7 +82,7 @@ Every program has F1 help and a hotkey bar at the bottom. Esc goes back; Ctrl+S 
   - Sync converts text files both ways.
 - Writes are atomic: `vfs_create`/`vfs_commit` write a temporary file and then rename it, so a
   power cut never leaves half a file.
-- `/emmc/settings.cfg` holds settings, including the Wi-Fi, mail and IRC passwords. Sync never serves
+- `/emmc/settings.cfg` holds settings, including the Wi-Fi, mail and IRC passwords and the Matrix access token (the Matrix password is never stored). Sync never serves
   it, nor any file whose name starts with a dot.
 
 ## Network
@@ -116,6 +116,17 @@ Every program has F1 help and a hotkey bar at the bottom. Esc goes back; Ctrl+S 
   - SMTP over implicit TLS (465) or STARTTLS (587).
   - Sign-in with a password or app password: Gmail, Outlook and iCloud need an app password. OAuth
     is not supported.
+- **Matrix** runs on the UI MCU (`core/src/matrix.c`, client-server API v3):
+  - Sign-in with a password, or with an access token copied from another Matrix app (for servers
+    that only allow browser sign-in). The server is found through `/.well-known/matrix/client`.
+  - One HTTPS connection long-polls `/sync` (30 s); a second carries sends, joins and the rest, so a
+    message goes out at once. Answers are parsed as they stream in (`core/src/json.c`), so a sync of
+    any size needs about 3 KB.
+  - Unencrypted rooms only. End-to-end encryption (Olm/Megolm) is not implemented: encrypted rooms
+    show "[encrypted message]" and refuse to send. Element encrypts new direct chats by default;
+    `/msg` from Pico-COMP starts an unencrypted one.
+  - Each room gets a window (30 in all, shared with IRC); new messages from rooms beyond that show
+    in the Matrix window.
 - **Sync:** plain HTTP on the local network, behind a 6-digit PIN shown on the screen and a session
   cookie. It is meant for the home network, and it stops after 15 minutes unused.
 
@@ -131,8 +142,8 @@ CC=clang cmake -S firmware/host -B build-host -G Ninja && cmake --build build-ho
 
 Several tests drive the programs end to end against real servers on the loopback interface:
 
-- Python TLS servers for Gemini, Gopher and HTTP; an IMAP, SMTP and STARTTLS server; IRC; RSS and
-  Atom; a Telnet server.
+- Python TLS servers for Gemini, Gopher and HTTP; an IMAP, SMTP and STARTTLS server; IRC; a Matrix
+  homeserver; RSS and Atom; a Telnet server.
 - An HTTP client for Sync.
 - A real OpenSSH `sshd` for SSH, including forced rekeying.
 
@@ -158,5 +169,5 @@ protocol. Both images must come from the same build.
   and SD timing, the charger set-up and the Wi-Fi bring-up are written from datasheets and tested
   only in the simulator and the link tests.
 - SSH: one session per connection, no port forwarding, no agent, no SFTP (use Sync or XMODEM).
-- IM is IRC only (no Matrix).
+- Matrix: no end-to-end encryption, no images or files (shown by name), no reactions or threads.
 - Bluetooth is not used.

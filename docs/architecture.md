@@ -3,7 +3,7 @@
 ## Two-MCU split
 | MCU | Role |
 |-----|------|
-| **MCU1 – "UI"** (RP2350B) | DVI/HSTX display, text UI, every program including the network protocols (mail, IRC, HTTP/Gemini/Gopher, the Sync web server, SSH with its own crypto), eMMC + microSD, printer/IO (USB, serial), beeper, panel power |
+| **MCU1 – "UI"** (RP2350B) | DVI/HSTX display, text UI, every program including the network protocols (mail, IRC, Matrix, HTTP/Gemini/Gopher, the Sync web server, SSH with its own crypto), eMMC + microSD, printer/IO (USB, serial), beeper, panel power |
 | **MCU2 – "NET"** (RP2350A) | Wi-Fi (CYW43 + lwIP: DNS, TCP sockets, SNTP) and **TLS** (mbedTLS, certificate checks) for the UI's sockets, power management (BQ25798 charger, TUSB320 USB-C role), keyboard matrix scan |
 
 MCU1 and MCU2 talk over a UART link (framed packets with per-socket credit windows, see

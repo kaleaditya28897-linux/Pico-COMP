@@ -19,7 +19,7 @@ Rules:
 
 Architecture (two-MCU split):
 - **UI MCU** (`firmware/ui`): DVI display over HSTX, all apps, SD, printer/USB host, beeper.
-- **NET MCU** (`firmware/net`): Wi-Fi (Raspberry Pi RM2 / CYW43439 over PIO gSPI, clock on GPIO26 rather than the Pico 2 W's 29), BQ25798 charger over I2C, keyboard matrix scan. It forwards key events to UI and runs TLS (mbedTLS) for the UI's sockets; the protocols themselves (mail, IRC, HTTP, SSH with Monocypher) run on the UI. The UI MCU switches the panel's 5 V (TPS22917, GPIO27) for standby.
+- **NET MCU** (`firmware/net`): Wi-Fi (Raspberry Pi RM2 / CYW43439 over PIO gSPI, clock on GPIO26 rather than the Pico 2 W's 29), BQ25798 charger over I2C, keyboard matrix scan. It forwards key events to UI and runs TLS (mbedTLS) for the UI's sockets; the protocols themselves (mail, IRC, Matrix, HTTP, SSH with Monocypher) run on the UI. The UI MCU switches the panel's 5 V (TPS22917, GPIO27) for standby.
 - The MCUs talk over UART with framed packets `[0xA5][type][len][payload][crc8]` defined in `firmware/common/link.h` (`comp_common` is a header-only INTERFACE library).
 - GPIO map for both MCUs: `firmware/common/pins.h` (must match `hardware/mainboard/gen_pcb.py`). UART0 is the MCU link on GPIO28/29, so the UI's printer port is UART1 on GPIO4-7.
 

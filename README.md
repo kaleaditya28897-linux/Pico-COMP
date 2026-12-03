@@ -47,7 +47,7 @@ cores, and every board, case part and keycap is generated from scripts in this r
   piezo beeper.
 - **Software:** text editor, notes and journal, to-do, calendar with alarms, spreadsheet, card-file
   database and address book (vCard, label printing), BASIC calculator, world clock and timers, time
-  tracker, games, typing tutor; e-mail (IMAP/SMTP), IRC chat, RSS/Atom feeds, a Gemini/Gopher/web
+  tracker, games, typing tutor; e-mail (IMAP/SMTP), IRC and Matrix chat, RSS/Atom feeds, a Gemini/Gopher/web
   browser, SSH and Telnet, a file-sync web page; serial terminal with XMODEM, USB drive mode, data
   logger, printing to serial/USB printers. TLS and certificate checks run on the network MCU. See
   `docs/software.md`.

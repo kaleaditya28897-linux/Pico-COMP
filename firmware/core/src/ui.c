@@ -160,9 +160,13 @@ typedef struct {
     char dir[VFS_PATH_MAX];
     char ext[12];
     bool allow_new;
-    fentry_t files[FILES_MAX];
     int nfiles;
 } dialog_t;
+
+/* one list for the file chooser in front (a chooser opened over another takes it over; the lower one
+ * reads its folder again when it is back on top) */
+static fentry_t files[FILES_MAX];
+static const dialog_t *files_owner;
 
 #define DLG_STACK 3
 static dialog_t dlg[DLG_STACK];
@@ -182,6 +186,8 @@ static dialog_t *push(dlg_kind_t kind, const char *title)
 
 static void pop(void)
 {
+    if (ndlg && files_owner == &dlg[ndlg - 1])
+        files_owner = NULL;
     if (ndlg)
         ndlg--;
     term_cursor(-1, -1);
@@ -254,25 +260,38 @@ static void add_file(const vfs_entry_t *e, void *ctx)
         return;
     if (!e->dir && str_ends(e->name, ".new"))
         return;
-    str_copy(d->files[d->nfiles].name, e->name, sizeof d->files[0].name);
-    d->files[d->nfiles].dir = e->dir;
+    str_copy(files[d->nfiles].name, e->name, sizeof files[0].name);
+    files[d->nfiles].dir = e->dir;
     d->nfiles++;
 }
 
 static void files_load(dialog_t *d)
 {
+    files_owner = d;
     d->nfiles = 0;
     if (strchr(d->dir + 1, '/')) {          /* a parent entry, except at a volume root */
-        str_copy(d->files[0].name, "..", sizeof d->files[0].name);
-        d->files[0].dir = true;
+        str_copy(files[0].name, "..", sizeof files[0].name);
+        files[0].dir = true;
         d->nfiles = 1;
     }
     int first = d->nfiles;
     vfs_list(d->dir, add_file, d);
-    qsort(d->files + first, (size_t)(d->nfiles - first), sizeof d->files[0], file_cmp);
+    qsort(files + first, (size_t)(d->nfiles - first), sizeof files[0], file_cmp);
     d->list.count = d->nfiles + (d->allow_new ? 1 : 0);
     d->list.sel = 0;
     d->list.top = 0;
+}
+
+/* the shared list holds d's folder (read again, keeping the place, if another chooser used it) */
+static void files_claim(dialog_t *d)
+{
+    if (files_owner == d)
+        return;
+    int sel = d->list.sel, top = d->list.top;
+    files_load(d);
+    d->list.sel = sel;
+    d->list.top = top;
+    list_fix(&d->list);
 }
 
 void ui_pick_file(const char *title, const char *dir, const char *ext, bool allow_new, ui_text_cb cb, void *ctx)
@@ -354,6 +373,7 @@ bool ui_dialog_key(int key)
             list_key(&d->list, key);
         return true;
     case DLG_FILES:
+        files_claim(d);
         if (key == KEY_ESC) {
             ui_text_cb cb = d->text_cb;
             void *ctx = d->ctx;
@@ -365,13 +385,13 @@ bool ui_dialog_key(int key)
                 ui_prompt("New file name", "", new_file_named, d);
                 return true;
             }
-            const char *n = d->files[d->list.sel].name;
+            const char *n = files[d->list.sel].name;
             if (!strcmp(n, "..")) {
                 char *s = strrchr(d->dir, '/');
                 if (s && s != d->dir)
                     *s = 0;
                 files_load(d);
-            } else if (d->files[d->list.sel].dir) {
+            } else if (files[d->list.sel].dir) {
                 char p[VFS_PATH_MAX];
                 vfs_join(p, sizeof p, d->dir, n);
                 str_copy(d->dir, p, sizeof d->dir);
@@ -408,7 +428,11 @@ static void file_item(int i, char *out, int n, uint8_t *attr, void *ctx)
             *attr = A_BRIGHT;
         return;
     }
-    snprintf(out, (size_t)n, "%s%s", d->files[i].name, d->files[i].dir ? "/" : "");
+    if (files_owner != d) {                 /* under another chooser: just the frame */
+        out[0] = 0;
+        return;
+    }
+    snprintf(out, (size_t)n, "%s%s", files[i].name, files[i].dir ? "/" : "");
 }
 
 void ui_dialog_draw(void)
@@ -448,6 +472,8 @@ void ui_dialog_draw(void)
             else
                 str_copy(title, d->title, sizeof title);
             term_box(x, y, w, h, A_BRIGHT, title);
+            if (d->kind == DLG_FILES && top)
+                files_claim(d);
             list_draw(&d->list, x + 1, y + 1, w - 2, h - 2, d->kind == DLG_FILES ? file_item : choose_item, d);
             if (top)
                 term_cursor(-1, -1);

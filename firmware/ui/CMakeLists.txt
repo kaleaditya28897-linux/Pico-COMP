@@ -16,6 +16,9 @@ set_source_files_properties(${FATFS}/ff.c ${FATFS}/ffunicode.c PROPERTIES COMPIL
 pico_generate_pio_header(comp_ui ${CMAKE_CURRENT_LIST_DIR}/drivers/emmc.pio)
 target_include_directories(comp_ui PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${FW}/core/include ${FW}/platform ${FATFS} ${FW}/third_party/monocypher)
 target_compile_options(comp_ui PRIVATE -Wall -Wno-unused-parameter -Wno-format-truncation)
+# fails the link if static data grows into the stack (see ram_guard.ld)
+target_link_options(comp_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ram_guard.ld)
+set_property(TARGET comp_ui APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ram_guard.ld)
 target_link_libraries(comp_ui pico_stdlib pico_aon_timer pico_unique_id pico_rand hardware_dma hardware_irq hardware_pio
     hardware_pwm hardware_i2c hardware_spi hardware_uart hardware_watchdog tinyusb_device tinyusb_host
     comp_common pico_bootsel_via_double_reset)   # double-tap the pinhole RESET -> USB update drive

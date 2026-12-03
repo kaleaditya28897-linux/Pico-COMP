@@ -18,7 +18,7 @@ const char *print_destination(void);
 int print_raw(const char *title, const char *text, size_t len);
 
 /* the radio: on while any user needs it, off a minute after the last one lets go (battery) */
-enum { NET_WEB = 1, NET_CHAT = 2, NET_MAIL = 4, NET_FEEDS = 8, NET_SYNC = 16 };
+enum { NET_WEB = 1, NET_CHAT = 2, NET_MAIL = 4, NET_FEEDS = 8, NET_SYNC = 16, NET_MATRIX = 32 };
 void net_need(unsigned who, bool on);
 unsigned net_users(void);
 void net_idle_tick(void);               /* main loop, every tick */
