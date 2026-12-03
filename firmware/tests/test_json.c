@@ -34,6 +34,9 @@ static void on_close(json_t *j, bool a) { (void)j; (void)a; closes++; }
 static bool parse(const char *text, size_t step)
 {
     static json_t j;
+    static char val[JSON_VAL_MAX];
+    j.val = val;
+    j.val_cap = sizeof val;
     j.on_value = on_value;
     j.on_open = on_open;
     j.on_close = on_close;
@@ -105,6 +108,9 @@ TEST(json_limits_and_errors)
 TEST(json_paths_and_quote)
 {
     static json_t j;
+    static char val[JSON_VAL_MAX];
+    j.val = val;
+    j.val_cap = sizeof val;
     json_init(&j);
     const char *doc = "{\"rooms\":{\"join\":{\"!r:s\":{\"timeline\":{\"events\":[{\"content\":{\"body\":\"hi\"";
     json_feed(&j, doc, strlen(doc));

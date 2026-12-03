@@ -1,7 +1,8 @@
 /* A streaming JSON parser: feed it bytes as they arrive, in any pieces, and it calls back for every
  * scalar value with the path that leads to it. Nothing of the document is kept but the path, so a
  * response of any size (a Matrix /sync) parses in about 2 KB. Strings are UTF-8, with escapes
- * (\uXXXX, surrogate pairs) decoded; values longer than JSON_VAL_MAX are cut (val_cut says so).
+ * (\uXXXX, surrogate pairs) decoded; the caller gives the value buffer (val, val_cap; JSON_VAL_MAX is
+ * the usual size), and longer values are cut (val_cut says so).
  *
  * The path: frames 0..depth-1, one per open container. frame[i].key is the key (objects) or
  * frame[i].index (arrays) of the item being parsed inside container i. Containers nest up to
@@ -34,7 +35,8 @@ struct json {
         int index;
         char key[JSON_KEY_MAX];
     } frame[JSON_DEPTH];
-    char val[JSON_VAL_MAX];
+    char *val;                     /* set by the caller before json_init: val_cap bytes, >= JSON_KEY_MAX */
+    size_t val_cap;
     size_t vlen;
     bool val_cut;
     bool error;
@@ -57,7 +59,8 @@ const char *json_key(const json_t *j, int i);
  * "#" any array index */
 bool json_path_is(const json_t *j, const char *pattern);
 
-/* s (UTF-8) as a JSON string, quotes included; false if it does not fit */
+/* s (UTF-8) as a JSON string, quotes included, escaped as Matrix canonical JSON wants (short escapes,
+ * \u00xx for other control characters, UTF-8 as is); false if it does not fit */
 bool json_quote(const char *s, char *out, size_t n);
 
 #endif

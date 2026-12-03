@@ -3,7 +3,8 @@
  * Two HTTP/1.1 keep-alive connections to the homeserver: one long-polls /sync (30 s), the other
  * carries the action queue (sign-in, send, join, ...), so a message goes out at once even while a
  * sync is waiting. Responses are parsed as they arrive with the streaming JSON parser; nothing is
- * kept but the fields of the event being read. */
+ * kept but the fields of the event being read. End-to-end encryption is in matrix_e2e.c: it shares
+ * the action connection (matrix_int.h). */
 #include "comp/matrix.h"
 
 #include <stdarg.h>
@@ -18,6 +19,7 @@
 #include "comp/stream.h"
 #include "comp/sys.h"
 #include "comp/util.h"
+#include "matrix_int.h"
 
 #define SYNC_TIMEOUT_MS 30000
 #define ACTION_TIMEOUT_MS 30000
@@ -81,7 +83,7 @@ static void h_connect(http_t *h)
         h_fail(h, stream_error(h->s));
 }
 
-static void h_send(http_t *h, const char *req, size_t n, uint32_t timeout)
+static void h_send(http_t *h, const char *req, size_t n, bool over, uint32_t timeout)
 {
     h->status = 0;
     h->left = -1;
@@ -92,7 +94,7 @@ static void h_send(http_t *h, const char *req, size_t n, uint32_t timeout)
     h->timeout = timeout;
     h->rx_at = sys_ms();
     json_init(h->j);
-    if (stream_write(h->s, req, n) < 0) {
+    if (over || stream_write(h->s, req, n) < 0) {
         h_fail(h, "the request is too long");
         return;
     }
@@ -264,10 +266,14 @@ static void h_why(const http_t *h, char *out, size_t n)
 
 static _Alignas(8) unsigned char sync_mem[STREAM_SIZE], act_mem[STREAM_SIZE];
 static json_t sync_json, act_json;
+static char sync_val[4096];             /* encrypted events: their ciphertext is one long value */
+static char act_val[1200];
 static http_t hs = {.s = (stream_t *)sync_mem, .j = &sync_json};
 static http_t ha = {.s = (stream_t *)act_mem, .j = &act_json};
 
 static mx_state_t st;
+static bool cur_e2e;                    /* the request in flight on ha is matrix_e2e.c's */
+static int e2e_tries;
 static bool syncing;                    /* signed in and the sync loop should run */
 static char user[MX_ID_MAX], token[200];
 static char base_host[96], base_prefix[64], base_url[160];
@@ -277,7 +283,8 @@ static char since[300], new_since[300];
 static bool first_done;                 /* the first sync of this connection is in */
 static uint32_t retry_at, retry_ms;
 static char status_text[64];
-static char req[2800];
+static char req[3200];
+static bool req_over;                   /* the request did not fit: it is not sent */
 static uint32_t txn_base, txn_n;
 
 enum { A_DISCOVER, A_LOGIN, A_WHOAMI, A_SEND, A_JOIN, A_LEAVE, A_DM, A_NAME, A_LOGOUT };
@@ -293,7 +300,7 @@ typedef struct {
 static act_t q[QMAX];
 static int qh, qn;
 static uint32_t act_wait_until;
-static char a_room[MX_ID_MAX], a_user[MX_ID_MAX], a_token[200], a_base[160];
+static char a_room[MX_ID_MAX], a_user[MX_ID_MAX], a_token[200], a_base[160], a_device[48];
 static long a_retry_ms;
 
 mx_state_t mx_state(void) { return st; }
@@ -382,7 +389,8 @@ static void r_add(const char *s)
         memcpy(req + req_len, s, l);
         req_len += l;
         req[req_len] = 0;
-    }
+    } else
+        req_over = true;
 }
 
 static void r_enc(const char *s)
@@ -404,6 +412,7 @@ static void r_start(const char *method)
 {
     req_len = 0;
     req[0] = 0;
+    req_over = false;
     r_add(method);
     r_add(" ");
     r_add(base_prefix);
@@ -437,7 +446,8 @@ static void r_end(http_t *h, const char *body, bool auth)
 /* the event being read */
 static struct {
     char type[40], sender[MX_ID_MAX], msgtype[24], state_key[MX_ID_MAX], membership[12];
-    char name[64], alias[80], event_id[80];
+    char name[64], alias[80], event_id[80], algorithm[48], session_id[48];
+    const char *note;                   /* shown after the text (decryption) */
     char body[JSON_VAL_MAX + 8];
     bool body_cut, txn, reply;
     int64_t ts;
@@ -468,9 +478,22 @@ static bool in_room(const json_t *j, const char *which)
     return j->depth >= 4 && !strcmp(json_key(j, 0), "rooms") && !strcmp(json_key(j, 1), which);
 }
 
+/* to_device, device_lists, device_one_time_keys_count, device_unused_fallback_key_types */
+static bool e2e_section(const json_t *j)
+{
+    if (j->depth < 2)
+        return false;
+    const char *k = json_key(j, 0);
+    return !strcmp(k, "to_device") || !strcmp(k, "device_lists") || !strcmp(k, "device_one_time_keys_count") ||
+           !strcmp(k, "device_unused_fallback_key_types");
+}
+
 static void sync_open(json_t *j, bool array)
 {
-    (void)array;
+    if (e2e_section(j)) {
+        e2e_sync_open(j, array);
+        return;
+    }
     if (j->depth == 4 && in_room(j, "join")) {
         memset(&rm, 0, sizeof rm);
         rm.members = -1;
@@ -479,8 +502,10 @@ static void sync_open(json_t *j, bool array)
     } else if (j->depth == 4 && in_room(j, "leave")) {
         if (E->left)
             E->left(json_key(j, 2));
-    } else if (j->depth == 7 && section(j))
+    } else if (j->depth == 7 && section(j)) {
         memset(&ev, 0, sizeof ev);
+        e2e_ciphertext(NULL, 0, false);
+    }
 }
 
 /* the reply fallback ("> <@a:b> quoted" lines, then a blank line) is dropped */
@@ -521,6 +546,83 @@ static void room_name(char *out, size_t n)
         *out = 0;
 }
 
+/* ---------- decrypted events ---------- */
+
+static json_t pj;                       /* decrypted plaintext (mxi_inner) */
+static char pj_val[1200];
+static char pt_room[MX_ID_MAX];
+
+json_t *mxi_inner(void (*on_value)(json_t *, json_type_t, const char *, size_t), void (*on_close)(json_t *, bool))
+{
+    pj.val = pj_val;
+    pj.val_cap = sizeof pj_val;
+    pj.on_value = on_value;
+    pj.on_open = NULL;
+    pj.on_close = on_close;
+    pj.ctx = NULL;
+    json_init(&pj);
+    return &pj;
+}
+
+static void set_body(const char *v, size_t n, bool cut)
+{
+    if (n >= sizeof ev.body - 48) {             /* room for " [...]" and a note */
+        n = sizeof ev.body - 49;
+        cut = true;
+        while (n && ((unsigned char)v[n] & 0xC0) == 0x80)
+            n--;                                /* not in the middle of a UTF-8 character */
+    }
+    memcpy(ev.body, v, n);
+    ev.body[n] = 0;
+    ev.body_cut = cut;
+}
+
+static void plain_value(json_t *j, json_type_t t, const char *v, size_t n)
+{
+    (void)t;
+    const char *k0 = json_key(j, 0);
+    if (j->depth == 1) {
+        if (!strcmp(k0, "type"))
+            str_copy(ev.type, v, sizeof ev.type);
+        else if (!strcmp(k0, "room_id"))
+            str_copy(pt_room, v, sizeof pt_room);
+    } else if (j->depth == 2 && !strcmp(k0, "content")) {
+        const char *k = json_key(j, 1);
+        if (!strcmp(k, "msgtype"))
+            str_copy(ev.msgtype, v, sizeof ev.msgtype);
+        else if (!strcmp(k, "body"))
+            set_body(v, n, j->val_cut);
+    } else if (j->depth == 4 && !strcmp(k0, "content") && !strcmp(json_key(j, 1), "m.relates_to") &&
+               !strcmp(json_key(j, 2), "m.in_reply_to"))
+        ev.reply = true;
+}
+
+/* the decrypted event into ev (type, msgtype, body, reply); false unless it was meant for this room */
+static bool parse_plain(const char *room, const uint8_t *plain, size_t n)
+{
+    ev.type[0] = ev.msgtype[0] = ev.body[0] = pt_room[0] = 0;
+    ev.reply = ev.body_cut = false;
+    json_t *j = mxi_inner(plain_value, NULL);
+    json_feed(j, (const char *)plain, n);
+    return json_done(j) && !strcmp(pt_room, room);
+}
+
+static void show_message(const char *room, bool late);
+
+void mxi_show_late(const char *room, const char *sender, const char *event_id, int64_t ts, const uint8_t *plain,
+                   size_t n, const char *note)
+{
+    memset(&ev, 0, sizeof ev);
+    str_copy(ev.sender, sender, sizeof ev.sender);
+    str_copy(ev.event_id, event_id, sizeof ev.event_id);
+    ev.ts = ts;
+    if (parse_plain(room, plain, n)) {
+        ev.note = note;
+        show_message(room, true);
+    }
+    memset(&ev, 0, sizeof ev);
+}
+
 static void event_done(json_t *j, int sec)
 {
     const char *room = json_key(j, 2);
@@ -552,15 +654,37 @@ static void event_done(json_t *j, int sec)
     }
     if (sec != 1)
         return;
+    if (!strcmp(ev.type, "m.room.member")) {
+        if (first_done)
+            e2e_room_changed(room);             /* who should have the room's key changed */
+        return;
+    }
     bool mine = !strcmp(ev.sender, user);
     if (mine && ev.txn)
         return;                                 /* sent from here: already shown */
+    if (!strcmp(ev.type, "m.room.encrypted")) {
+        uint8_t *plain = NULL;
+        size_t len = 0;
+        const char *why;
+        int r = e2e_decrypt(room, ev.sender, ev.event_id, ev.ts, ev.algorithm, ev.session_id, &plain, &len, &why);
+        if (r != E2E_OK || !parse_plain(room, plain, len)) {
+            char who[40];
+            localpart(ev.sender, who, sizeof who);
+            E->message(room, who, r == E2E_OK ? "[could not read this message]" : why, MX_ENCRYPTED, mine,
+                       !first_done, ev.ts, false);
+            return;
+        }
+        ev.note = why;
+    }
+    show_message(room, false);
+}
+
+/* the message in ev (decrypted or not); late: decrypted after newer messages were shown */
+static void show_message(const char *room, bool late)
+{
+    bool mine = !strcmp(ev.sender, user);
     char who[40];
     localpart(ev.sender, who, sizeof who);
-    if (!strcmp(ev.type, "m.room.encrypted")) {
-        E->message(room, who, "", MX_ENCRYPTED, mine, !first_done, ev.ts);
-        return;
-    }
     if (strcmp(ev.type, "m.room.message") || !*ev.msgtype)
         return;                                 /* redacted (no content) or not a message */
     mx_kind_t kind = MX_TEXT;
@@ -593,12 +717,19 @@ static void event_done(json_t *j, int sec)
         memmove(text, body, strlen(body) + 1);
     if (ev.body_cut)
         str_cat(text, " [...]", sizeof ev.body);
-    E->message(room, who, text, kind, mine, !first_done, ev.ts);
+    if (ev.note) {
+        str_cat(text, " ", sizeof ev.body);
+        str_cat(text, ev.note, sizeof ev.body);
+    }
+    E->message(room, who, text, kind, mine, !first_done && !late, ev.ts, late);
 }
 
 static void sync_close(json_t *j, bool array)
 {
-    (void)array;
+    if (e2e_section(j)) {
+        e2e_sync_close(j, array);
+        return;
+    }
     int sec;
     if (j->depth == 7 && (sec = section(j))) {
         event_done(j, sec);
@@ -611,9 +742,13 @@ static void sync_close(json_t *j, bool array)
         room_name(name, sizeof name);
         if (!strcmp(name, " "))
             *name = 0;
+        if (rm.encrypted)
+            e2e_room_encrypted(json_key(j, 2));
         E->room(json_key(j, 2), name, rm.members, rm.encrypted);
-        if (rm.limited && first_done)
+        if (rm.limited && first_done) {
             info(json_key(j, 2), "-- (some messages were skipped)");
+            e2e_room_changed(json_key(j, 2));   /* members may have changed in the gap */
+        }
     } else if (in_room(j, "invite")) {
         room_name(name, sizeof name);
         char by[40] = "";
@@ -626,11 +761,14 @@ static void sync_close(json_t *j, bool array)
 
 static void sync_value(json_t *j, json_type_t t, const char *v, size_t n)
 {
-    (void)n;
     if (top_error(j, v))
         return;
     if (j->depth == 1 && !strcmp(json_key(j, 0), "next_batch")) {
         str_copy(new_since, v, sizeof new_since);
+        return;
+    }
+    if (e2e_section(j)) {
+        e2e_sync_value(j, t, v, n);
         return;
     }
     int sec = section(j);
@@ -656,10 +794,15 @@ static void sync_value(json_t *j, json_type_t t, const char *v, size_t n)
             return;
         if (!strcmp(k, "msgtype"))
             str_copy(ev.msgtype, v, sizeof ev.msgtype);
-        else if (!strcmp(k, "body")) {
-            memcpy(ev.body, v, n + 1);
-            ev.body_cut = j->val_cut;
-        } else if (!strcmp(k, "name"))
+        else if (!strcmp(k, "body"))
+            set_body(v, n, j->val_cut);
+        else if (!strcmp(k, "algorithm"))
+            str_copy(ev.algorithm, v, sizeof ev.algorithm);
+        else if (!strcmp(k, "session_id"))
+            str_copy(ev.session_id, v, sizeof ev.session_id);
+        else if (!strcmp(k, "ciphertext") && t == JSON_STRING)
+            e2e_ciphertext(v, n, j->val_cut);
+        else if (!strcmp(k, "name"))
             str_copy(ev.name, v, sizeof ev.name);
         else if (!strcmp(k, "alias"))
             str_copy(ev.alias, v, sizeof ev.alias);
@@ -684,8 +827,8 @@ static void sync_value(json_t *j, json_type_t t, const char *v, size_t n)
 }
 
 static const char filter[] =
-    "{\"room\":{\"timeline\":{\"limit\":6,\"types\":[\"m.room.message\",\"m.room.encrypted\",\"m.room.name\","
-    "\"m.room.canonical_alias\",\"m.room.encryption\"]},\"state\":{\"lazy_load_members\":true,\"types\":"
+    "{\"room\":{\"timeline\":{\"limit\":8,\"types\":[\"m.room.message\",\"m.room.encrypted\",\"m.room.name\","
+    "\"m.room.canonical_alias\",\"m.room.encryption\",\"m.room.member\"]},\"state\":{\"lazy_load_members\":true,\"types\":"
     "[\"m.room.name\",\"m.room.canonical_alias\",\"m.room.encryption\"]},\"ephemeral\":{\"not_types\":[\"*\"]},"
     "\"account_data\":{\"not_types\":[\"*\"]}},\"presence\":{\"not_types\":[\"*\"]},\"account_data\":"
     "{\"not_types\":[\"*\"]}}";
@@ -704,11 +847,13 @@ static void sync_request(void)
     }
     r_end(&hs, NULL, true);
     new_since[0] = 0;
-    h_send(&hs, req, req_len, SYNC_TIMEOUT_MS + 30000);
+    h_send(&hs, req, req_len, req_over, SYNC_TIMEOUT_MS + 30000);
 }
 
 static void signed_out(const char *why)
 {
+    e2e_forget();                               /* this device's keys are no use any more */
+    cur_e2e = false;
     syncing = false;
     st = MX_OFF;
     h_close(&hs);
@@ -768,6 +913,7 @@ static void sync_step(void)
                 info(NULL, "-- connected as %s", user);
         }
         first_done = true;
+        e2e_sync_done();
         st = MX_ONLINE;
         retry_ms = 0;
         status_text[0] = 0;
@@ -833,20 +979,24 @@ static void act_value(json_t *j, json_type_t t, const char *v, size_t n)
             str_copy(a_user, v, sizeof a_user);
         else if (!strcmp(k, "access_token"))
             str_copy(a_token, v, sizeof a_token);
+        else if (!strcmp(k, "device_id"))
+            str_copy(a_device, v, sizeof a_device);
         else if (!strcmp(k, "retry_after_ms") && t == JSON_NUMBER)
             a_retry_ms = atol(v);
     } else if (j->depth == 2 && !strcmp(json_key(j, 0), "m.homeserver") && !strcmp(json_key(j, 1), "base_url"))
         str_copy(a_base, v, sizeof a_base);
 }
 
-static void act_request(act_t *a)
+/* builds and sends the request for a; false if there is nothing to send (it said why) */
+static bool act_request(act_t *a)
 {
     char body[MX_TEXT_MAX * 2 + 200], q1[MX_TEXT_MAX * 2 + 8], q2[MX_TEXT_MAX + 8];
-    a_room[0] = a_user[0] = a_token[0] = a_base[0] = 0;
+    a_room[0] = a_user[0] = a_token[0] = a_base[0] = a_device[0] = 0;
     a_retry_ms = 0;
     switch (a->kind) {
     case A_DISCOVER:
         req_len = 0;
+        req_over = false;
         r_add("GET /.well-known/matrix/client");
         r_end(&ha, NULL, false);
         break;
@@ -872,16 +1022,21 @@ static void act_request(act_t *a)
         r_add("/_matrix/client/v3/account/whoami");
         r_end(&ha, NULL, true);
         break;
-    case A_SEND:
+    case A_SEND: {
         json_quote(a->text, q1, sizeof q1);
         snprintf(body, sizeof body, "{\"msgtype\":\"%s\",\"body\":%s}", a->emote ? "m.emote" : "m.text", q1);
+        bool enc = e2e_is_encrypted(a->room);
+        const char *content = enc ? e2e_encrypt(a->room, "m.room.message", body) : body;
+        if (!content)
+            return false;
         r_start("PUT");
         r_add("/_matrix/client/v3/rooms/");
         r_enc(a->room);
-        r_add("/send/m.room.message/");
+        r_add(enc ? "/send/m.room.encrypted/" : "/send/m.room.message/");
         r_enc(a->txn);
-        r_end(&ha, body, true);
+        r_end(&ha, content, true);
         break;
+    }
     case A_JOIN:
         r_start("POST");
         r_add("/_matrix/client/v3/join/");
@@ -897,7 +1052,11 @@ static void act_request(act_t *a)
         break;
     case A_DM:
         json_quote(a->room, q2, sizeof q2);
-        snprintf(body, sizeof body, "{\"preset\":\"trusted_private_chat\",\"is_direct\":true,\"invite\":[%s]}", q2);
+        snprintf(body, sizeof body,
+                 "{\"preset\":\"trusted_private_chat\",\"is_direct\":true,\"invite\":[%s],\"initial_state\":"
+                 "[{\"type\":\"m.room.encryption\",\"state_key\":\"\",\"content\":{\"algorithm\":"
+                 "\"m.megolm.v1.aes-sha2\"}}]}",
+                 q2);
         r_start("POST");
         r_add("/_matrix/client/v3/createRoom");
         r_end(&ha, body, true);
@@ -917,13 +1076,17 @@ static void act_request(act_t *a)
         r_end(&ha, "{}", true);
         break;
     }
-    h_send(&ha, req, req_len, ACTION_TIMEOUT_MS);
+    ha.j->on_value = act_value;
+    ha.j->on_open = ha.j->on_close = NULL;
+    h_send(&ha, req, req_len, req_over, ACTION_TIMEOUT_MS);
     wipe(req, sizeof req);
+    return true;
 }
 
-static void signed_in_now(void)
+static void signed_in_now(const char *device)
 {
     info(NULL, "-- signed in as %s", user);
+    e2e_start(user, device);
     if (E->signed_in)
         E->signed_in(user, token, base_url);
     start_sync();
@@ -972,7 +1135,7 @@ static bool act_done(act_t *a)
             str_copy(user, a_user, sizeof user);
             str_copy(token, a_token, sizeof token);
             wipe(a_token, sizeof a_token);
-            signed_in_now();
+            signed_in_now(a_device);
         } else {
             if (s == 403 || s == 400)
                 info(NULL, "-- sign-in failed: %s", *ha.error ? ha.error : "wrong ID or password");
@@ -988,7 +1151,7 @@ static bool act_done(act_t *a)
     case A_WHOAMI:
         if (s == 200 && *a_user) {
             str_copy(user, a_user, sizeof user);
-            signed_in_now();
+            signed_in_now(a_device);
         } else {
             info(NULL, "-- sign-in failed: %s", why);
             st = MX_OFF;
@@ -1016,6 +1179,7 @@ static bool act_done(act_t *a)
             info(NULL, "-- could not start a chat with %s: %s", a->room, why);
             return true;
         }
+        e2e_room_encrypted(a_room);             /* created with encryption on */
         {
             char lp[40];
             localpart(a->room, lp, sizeof lp);
@@ -1025,7 +1189,7 @@ static bool act_done(act_t *a)
         if (*a->text) {                         /* the first message goes to the new room */
             char me[40];
             localpart(user, me, sizeof me);
-            E->message(a_room, me, a->text, MX_TEXT, true, false, 0);
+            E->message(a_room, me, a->text, MX_TEXT, true, false, 0, false);
             str_copy(a->room, a_room, sizeof a->room);
             a->kind = A_SEND;
             a->tries = 0;
@@ -1042,19 +1206,107 @@ static bool act_done(act_t *a)
     return true;
 }
 
+/* ---------- requests of matrix_e2e.c on the action connection ---------- */
+
+static void act_e2e_value(json_t *j, json_type_t t, const char *v, size_t n)
+{
+    if (top_error(j, v))
+        return;
+    if (j->depth == 1 && !strcmp(json_key(j, 0), "retry_after_ms") && t == JSON_NUMBER)
+        a_retry_ms = atol(v);
+    e2e_value(j, t, v, n);
+}
+
+void mxi_start(const char *method) { r_start(method); }
+void mxi_add(const char *s) { r_add(s); }
+void mxi_add_enc(const char *s) { r_enc(s); }
+bool mxi_first_done(void) { return first_done; }
+
+void mxi_send(const char *body)
+{
+    a_retry_ms = 0;
+    ha.j->on_value = act_e2e_value;
+    ha.j->on_open = e2e_open;
+    ha.j->on_close = e2e_close;
+    r_end(&ha, body, true);
+    h_send(&ha, req, req_len, req_over, ACTION_TIMEOUT_MS);
+    wipe(req, sizeof req);
+    cur_e2e = true;
+}
+
+void mxi_info(const char *room, const char *fmt, ...)
+{
+    char t[240];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t, sizeof t, fmt, ap);
+    va_end(ap);
+    if (E && E->info)
+        E->info(room, t);
+}
+
+/* the answer to matrix_e2e.c's request (ha DONE or FAILED) */
+static void e2e_answer(void)
+{
+    cur_e2e = false;
+    int s = ha.ph == HP_FAILED ? 0 : ha.status;
+    if (ha.ph == HP_FAILED && ha.retryable && e2e_tries < 2) {
+        e2e_tries++;
+        e2e_done(-1);                           /* the same request again on a new connection */
+        ha.ph = HP_CLOSED;
+        return;
+    }
+    if (s == 401) {
+        e2e_done(-1);
+        signed_out(*ha.error ? ha.error : "the server signed this device out");
+        return;
+    }
+    if (s == 429 && e2e_tries < 5) {
+        e2e_tries++;
+        e2e_done(-1);
+        act_wait_until = sys_ms() + (uint32_t)(a_retry_ms > 0 && a_retry_ms < 30000 ? a_retry_ms : 3000);
+    } else {
+        e2e_tries = 0;
+        e2e_done(s);
+    }
+    if (ha.ph == HP_DONE)
+        h_finish(&ha);
+    else
+        ha.ph = HP_CLOSED;
+}
+
+/* what goes next on the action connection: 1 the action in front, 2 a request of matrix_e2e.c, 0 nothing */
+static int act_next(void)
+{
+    if (qn) {
+        act_t *a = &q[qh];
+        if (a->kind != A_SEND || !e2e_is_encrypted(a->room))
+            return 1;
+        switch (e2e_prepare(a->room)) {         /* its key must reach the members' devices first */
+        case E2E_READY: return 1;
+        case E2E_FAIL: pop(); return 0;
+        default: return e2e_wants() ? 2 : 0;
+        }
+    }
+    return e2e_wants() ? 2 : 0;
+}
+
 static void act_step(void)
 {
-    if (!qn) {
+    e2e_step();
+    if (act_wait_until && (int32_t)(sys_ms() - act_wait_until) < 0)
+        return;
+    act_wait_until = 0;
+    bool idle = ha.ph == HP_CLOSED || ha.ph == HP_READY;
+    int what = idle ? act_next() : cur_e2e ? 2 : 1;
+    if (!what) {
         if (ha.ph == HP_READY && sys_ms() - ha.used_at > IDLE_CLOSE_MS)
             h_close(&ha);
         h_poll(&ha);
         return;
     }
-    if (act_wait_until && (int32_t)(sys_ms() - act_wait_until) < 0)
-        return;
-    act_wait_until = 0;
-    act_t *a = &q[qh];
-    if (a->kind == A_DISCOVER) {
+    act_t *a = qn ? &q[qh] : NULL;
+    if (what == 1 && a && a->kind == A_DISCOVER) {
         char host[96];
         str_copy(host, server_of(a->room), sizeof host);
         int port = 443;
@@ -1067,14 +1319,26 @@ static void act_step(void)
     } else
         h_target(&ha, base_host, base_port, base_tls);
     h_poll(&ha);
+    if (cur_e2e) {
+        if (ha.ph == HP_DONE || ha.ph == HP_FAILED)
+            e2e_answer();
+        return;
+    }
     switch (ha.ph) {
     case HP_CLOSED:
         h_connect(&ha);
         break;
     case HP_READY:
-        act_request(a);
+        if (what == 2)
+            e2e_request();                      /* sets cur_e2e if it sent something */
+        else if (a && !act_request(a))
+            pop();
         break;
     case HP_DONE: {
+        if (!a) {                               /* nothing asked for it */
+            h_finish(&ha);
+            break;
+        }
         bool popit = act_done(a);
         if (ha.ph == HP_DONE)
             h_finish(&ha);
@@ -1083,6 +1347,11 @@ static void act_step(void)
         break;
     }
     case HP_FAILED:
+        if (!a) {                               /* connecting for matrix_e2e.c failed: a pause */
+            ha.ph = HP_CLOSED;
+            act_wait_until = sys_ms() + 5000;
+            break;
+        }
         if (ha.retryable && a->tries < 2) {
             a->tries++;
             ha.ph = HP_CLOSED;
@@ -1120,6 +1389,10 @@ void mx_init(const mx_events_t *ev_handlers)
     ready = true;
     stream_init(hs.s);
     stream_init(ha.s);
+    sync_json.val = sync_val;
+    sync_json.val_cap = sizeof sync_val;
+    act_json.val = act_val;
+    act_json.val_cap = sizeof act_val;
     hs.j->on_value = sync_value;
     hs.j->on_open = sync_open;
     hs.j->on_close = sync_close;
@@ -1131,6 +1404,9 @@ void mx_init(const mx_events_t *ev_handlers)
 
 static void reset_session(void)
 {
+    e2e_stop();
+    cur_e2e = false;
+    e2e_tries = 0;
     syncing = false;
     h_close(&hs);
     h_close(&ha);
@@ -1202,6 +1478,7 @@ void mx_connect(const char *who, const char *tok, const char *url)
     }
     str_copy(user, who, sizeof user);
     str_copy(token, tok, sizeof token);
+    e2e_start(user, "");
     start_sync();
 }
 
@@ -1253,3 +1530,6 @@ bool mx_join(const char *room) { return can_act() && push(A_JOIN, room, NULL); }
 bool mx_leave(const char *room) { return can_act() && push(A_LEAVE, room, NULL); }
 bool mx_dm(const char *who, const char *text) { return can_act() && push(A_DM, who, text); }
 bool mx_set_name(const char *name) { return can_act() && push(A_NAME, NULL, name); }
+
+void mx_recovery_key(const char *text) { e2e_recovery_key(text); }
+bool mx_verified(void) { return e2e_verified(); }

@@ -125,7 +125,8 @@ static const state_t start_state = {
 /* ---------- console ---------- */
 
 #define CON_LINES 60
-static char con[CON_LINES][TERM_COLS + 1];
+static char (*con)[TERM_COLS + 1];  /* [CON_LINES], in game_mem() */
+_Static_assert(CON_LINES * (TERM_COLS + 1) <= GAME_MEM, "adventure console");
 static int con_head, con_n;
 static ui_input_t in;
 static bool active;
@@ -657,6 +658,7 @@ static void command(char *line)
 
 static void adv_start(void)
 {
+    con = game_mem(sizeof *con * CON_LINES);
     con_head = con_n = 0;
     input_set(&in, "");
     active = true;

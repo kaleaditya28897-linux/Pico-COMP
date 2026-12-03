@@ -1,8 +1,10 @@
 /* Games: the game list, high scores, and the app that hosts whichever game is running. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "comp/app.h"
+#include "comp/mem.h"
 #include "comp/keys.h"
 #include "comp/sys.h"
 #include "comp/term.h"
@@ -14,6 +16,7 @@ static const game_t *const games[] = {&game_snake, &game_blocks, &game_adventure
 #define NGAMES ((int)(sizeof games / sizeof games[0]))
 
 static const game_t *playing;
+static void *block;                  /* game_mem(), in the app arena while Games is in front */
 static ui_list_t list = {.count = NGAMES};
 static uint32_t rng_state;
 
@@ -115,8 +118,21 @@ static void games_tick(void)
     }
 }
 
+void *game_mem(size_t n)
+{
+    if (n > GAME_MEM || !block) {        /* a programming error: the asserts in each game catch it */
+        sys_log("game_mem: %u bytes", (unsigned)n);
+        sys_reboot(false);
+        abort();
+    }
+    memset(block, 0, GAME_MEM);
+    return block;
+}
+
 static void games_enter(const char *arg)
 {
+    if (!block)
+        block = app_mem(GAME_MEM);
     if (arg && *arg)
         for (int i = 0; i < NGAMES; i++)
             if (str_iequal(games[i]->name, arg)) {
@@ -132,6 +148,7 @@ static void games_leave(void)
     if (playing && playing->save)
         playing->save();
     playing = NULL;
+    block = NULL;                    /* the arena is emptied next */
     term_cursor(-1, -1);
 }
 

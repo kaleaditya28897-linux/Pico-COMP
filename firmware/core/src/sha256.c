@@ -103,3 +103,69 @@ void sha256(const void *data, size_t n, uint8_t out[32])
     sha256_update(&s, data, n);
     sha256_final(&s, out);
 }
+
+void hmac256_init(hmac256_t *h, const void *key, size_t klen)
+{
+    uint8_t k[64] = {0}, pad[64];
+    if (klen > 64)
+        sha256(key, klen, k);
+    else
+        memcpy(k, key, klen);
+    for (int i = 0; i < 64; i++)
+        pad[i] = k[i] ^ 0x36;
+    sha256_init(&h->inner);
+    sha256_update(&h->inner, pad, 64);
+    for (int i = 0; i < 64; i++)
+        pad[i] = k[i] ^ 0x5c;
+    sha256_init(&h->outer);
+    sha256_update(&h->outer, pad, 64);
+    memset(k, 0, sizeof k);
+    memset(pad, 0, sizeof pad);
+}
+
+void hmac256_update(hmac256_t *h, const void *data, size_t n) { sha256_update(&h->inner, data, n); }
+
+void hmac256_final(hmac256_t *h, uint8_t out[32])
+{
+    uint8_t ih[32];
+    sha256_final(&h->inner, ih);
+    sha256_update(&h->outer, ih, 32);
+    sha256_final(&h->outer, out);
+    memset(ih, 0, sizeof ih);
+}
+
+void hmac256(const void *key, size_t klen, const void *data, size_t n, uint8_t out[32])
+{
+    hmac256_t h;
+    hmac256_init(&h, key, klen);
+    hmac256_update(&h, data, n);
+    hmac256_final(&h, out);
+    memset(&h, 0, sizeof h);
+}
+
+void hkdf256(const void *salt, size_t slen, const void *ikm, size_t ilen, const void *info, size_t nlen,
+             uint8_t *out, size_t olen)
+{
+    static const uint8_t zero[32];
+    uint8_t prk[32], t[32];
+    if (!salt) {
+        salt = zero;
+        slen = 32;
+    }
+    hmac256(salt, slen, ikm, ilen, prk);
+    size_t done = 0;
+    for (uint8_t i = 1; done < olen; i++) {
+        hmac256_t h;
+        hmac256_init(&h, prk, 32);
+        if (i > 1)
+            hmac256_update(&h, t, 32);
+        hmac256_update(&h, info, nlen);
+        hmac256_update(&h, &i, 1);
+        hmac256_final(&h, t);
+        size_t k = olen - done < 32 ? olen - done : 32;
+        memcpy(out + done, t, k);
+        done += k;
+    }
+    memset(prk, 0, sizeof prk);
+    memset(t, 0, sizeof t);
+}

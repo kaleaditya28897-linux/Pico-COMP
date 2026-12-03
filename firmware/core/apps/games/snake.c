@@ -13,9 +13,10 @@
 
 void game_quit(void);
 
-static struct {
+static struct seg {
     uint8_t x, y;
-} body[MAXLEN];
+} *body;                           /* [MAXLEN], in game_mem() */
+_Static_assert(sizeof(struct seg) * MAXLEN <= GAME_MEM, "snake state");
 static int head, len;              /* ring buffer: body[head] is the head */
 static int dx, dy, ndx, ndy;
 static int fx, fy;
@@ -43,6 +44,7 @@ static void place_food(void)
 
 static void snake_start(void)
 {
+    body = game_mem(sizeof *body * MAXLEN);
     field_h = term_app_rows() - 1 < H ? term_app_rows() - 1 : H;
     len = 4;
     head = len - 1;

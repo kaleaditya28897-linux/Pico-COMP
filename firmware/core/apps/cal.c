@@ -81,13 +81,27 @@ static void load(void)
     dirty = false;
 }
 
+static uint32_t alarm_id(const event_t *e)
+{
+    uint32_t h = 2166136261u;          /* FNV-1a over the time and the text */
+    h = (h ^ (uint8_t)e->hh) * 16777619u;
+    h = (h ^ (uint8_t)e->mm) * 16777619u;
+    for (const char *s = e->text; *s; s++)
+        h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
 static void alarms_rebuild(void)
 {
-    static event_t old[ALARMS_MAX];
-    static char old_fired[ALARMS_MAX][11];
+    struct {
+        uint32_t id;                   /* time and text, hashed */
+        char fired[11];
+    } old[ALARMS_MAX];                 /* 720 bytes of stack */
     int nold = nalarms;
-    memcpy(old, alarms, sizeof alarms);
-    memcpy(old_fired, fired, sizeof fired);
+    for (int i = 0; i < nold; i++) {
+        old[i].id = alarm_id(&alarms[i]);
+        memcpy(old[i].fired, fired[i], sizeof old[i].fired);
+    }
     nalarms = 0;
     memset(fired, 0, sizeof fired);
     vfile_t *f = vf_open(CAL_FILE, "r");
@@ -97,9 +111,10 @@ static void alarms_rebuild(void)
         while (nalarms < ALARMS_MAX && vf_gets(f, line, sizeof line) >= 0)
             if (parse_event(line, &e) && e.alarm >= 0 && e.hh >= 0) {
                 /* an alarm that already rang today must not ring again after an edit elsewhere */
+                uint32_t id = alarm_id(&e);
                 for (int i = 0; i < nold; i++)
-                    if (old[i].hh == e.hh && old[i].mm == e.mm && !strcmp(old[i].text, e.text))
-                        str_copy(fired[nalarms], old_fired[i], sizeof fired[0]);
+                    if (old[i].id == id)
+                        str_copy(fired[nalarms], old[i].fired, sizeof fired[0]);
                 alarms[nalarms++] = e;
             }
         vf_close(f);

@@ -1,10 +1,11 @@
 /* A Matrix client (client-server API v3) for Chat: sign-in (password or access token, server found
  * through .well-known), a long-polling /sync parsed as it streams in, and a queue of actions (send,
  * join, leave, start a direct chat, set the display name) on a second connection. Its memory is
- * static (about 24 KB): Chat keeps running behind other programs.
+ * static (about 40 KB): Chat keeps running behind other programs.
  *
- * Only unencrypted rooms can be read and written: end-to-end encryption (Olm/Megolm) is not
- * implemented, and encrypted messages are reported as such. Text is UTF-8 both ways. */
+ * Encrypted rooms are read and written with Olm and Megolm (matrix_e2e.c), like Element: this
+ * device's keys are uploaded at sign-in, and giving the account's recovery key verifies the device
+ * (cross-signing) and reads older messages from the key backup. Text is UTF-8 both ways. */
 #ifndef COMP_MATRIX_H
 #define COMP_MATRIX_H
 
@@ -18,9 +19,11 @@ typedef enum { MX_TEXT, MX_EMOTE, MX_NOTICE, MX_MEDIA, MX_ENCRYPTED } mx_kind_t;
 #define MX_TEXT_MAX 800
 
 typedef struct {
-    /* a message; sender is the short name (the user ID's local part); backlog: from the first sync */
+    /* a message; sender is the short name (the user ID's local part); backlog: from the first sync;
+     * late: decrypted after newer messages were shown (its key came later). MX_ENCRYPTED: it could
+     * not be decrypted, and body says why. */
     void (*message)(const char *room, const char *sender, const char *body, mx_kind_t kind, bool mine,
-                    bool backlog, int64_t ts_ms);
+                    bool backlog, int64_t ts_ms, bool late);
     /* a room we are in, after each sync that mentions it. name "" = unchanged; members -1 = unknown */
     void (*room)(const char *room, const char *name, int members, bool encrypted);
     void (*left)(const char *room);
@@ -49,5 +52,10 @@ bool mx_join(const char *room_or_alias);
 bool mx_leave(const char *room);
 bool mx_dm(const char *user, const char *text);
 bool mx_set_name(const char *name);
+
+/* the account's recovery key ("EsTc 1jTN ..."): verifies this device by cross-signing it and opens the
+ * key backup; progress and the outcome are reported through info() */
+void mx_recovery_key(const char *text);
+bool mx_verified(void);                 /* this device is cross-signed */
 
 #endif

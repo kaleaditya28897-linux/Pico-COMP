@@ -16,6 +16,8 @@ void json_init(json_t *j)
     j->on_open = keep.on_open;
     j->on_close = keep.on_close;
     j->ctx = keep.ctx;
+    j->val = keep.val;
+    j->val_cap = keep.val_cap;
     j->st = S_VALUE;
 }
 
@@ -58,7 +60,7 @@ bool json_path_is(const json_t *j, const char *pat)
 
 static void put(json_t *j, char c)
 {
-    size_t cap = j->in_key ? JSON_KEY_MAX : JSON_VAL_MAX;
+    size_t cap = j->in_key ? JSON_KEY_MAX : j->val_cap;
     if (j->vlen + 1 < cap)
         j->val[j->vlen++] = c;
     else
@@ -303,6 +305,10 @@ bool json_quote(const char *s, char *out, size_t n)
             add = "\\r";
         else if (c == '\t')
             add = "\\t";
+        else if (c == '\b')
+            add = "\\b";
+        else if (c == '\f')
+            add = "\\f";
         else if (c < 0x20)
             snprintf(e, sizeof e, "\\u%04x", c);
         else {

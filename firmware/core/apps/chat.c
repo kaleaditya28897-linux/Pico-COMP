@@ -1,9 +1,9 @@
 /* Chat: IRC and Matrix, connected in the background. IRC: Libera.Chat by default, TLS, SASL sign-in.
- * Matrix: any homeserver, password or access-token sign-in, unencrypted rooms (matrix.h). Each
+ * Matrix: any homeserver, password or access-token sign-in, encrypted rooms too (matrix.h). Each
  * network has a window of its own for its messages; channels, rooms and private conversations are
  * further windows. F2 / Shift+F2 move between them, F3 lists them. A message that names you, or a
  * private one, beeps and shows in the status bar while you are elsewhere. Memory is static (about
- * 30 KB here plus the Matrix client's 24 KB): the app arena belongs to the app in front. */
+ * 30 KB here plus the Matrix client's 40 KB): the app arena belongs to the app in front. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +37,7 @@ typedef struct {
     bool hidden;                    /* closed (Matrix): comes back with the next message */
     uint16_t unread;
     bool mention, joined, wanted;   /* IRC wanted: rejoin after a reconnect */
-    bool direct, encrypted, enc_noted;
+    bool direct, encrypted;
     int64_t last_ts;                /* Matrix: the newest message shown, to drop repeats */
     uint32_t last_hash;
 } buf_t;
@@ -634,14 +634,14 @@ static void log_text(int b, int kind, const char *head, const char *body)
 }
 
 static void ev_message(const char *room, const char *sender, const char *body, mx_kind_t kind, bool mine, bool backlog,
-                       int64_t ts)
+                       int64_t ts, bool late)
 {
     int b = mx_buf(room);
     bool overflow = bufs[b].status;             /* more rooms than windows */
     if (overflow && backlog)
         return;                                 /* old news from a room without a window */
     uint32_t h = hash_str(hash_str(2166136261u, sender), body);
-    if (!overflow && ts) {                      /* a sync that is repeated after a broken connection */
+    if (!overflow && ts && !late) {             /* a sync that is repeated after a broken connection */
         if (ts < bufs[b].last_ts || (ts == bufs[b].last_ts && h == bufs[b].last_hash))
             return;
         bufs[b].last_ts = ts;
@@ -661,12 +661,8 @@ static void ev_message(const char *room, const char *sender, const char *body, m
         log_at = utc + (time_t)tz_local_offset(utc) * 60;
     }
     switch (kind) {
-    case MX_ENCRYPTED:
-        if (!overflow && !bufs[b].enc_noted) {
-            bufs[b].enc_noted = true;
-            log_add(b, R_INFO, "-- this room is end-to-end encrypted: Pico-COMP cannot read or send its messages");
-        }
-        log_add(b, R_INFO, "%s<%s> [encrypted message]", where, sender);
+    case MX_ENCRYPTED:                          /* body says why it cannot be read */
+        log_add(b, R_INFO, "%s<%s> %s", where, sender, body);
         break;
     case MX_EMOTE:
         snprintf(head, sizeof head, "%s* %s ", where, sender);
@@ -820,10 +816,6 @@ static void say(const char *text)
         log_add(cur, R_MINE, "<%s> %s", mynick, u);
         return;
     }
-    if (b->encrypted) {
-        log_add(cur, R_INFO, "-- not sent: this room is end-to-end encrypted, which Pico-COMP cannot do");
-        return;
-    }
     char u[MX_TEXT_MAX], me[40];
     cp437_to_utf8(text, strlen(text), u, sizeof u);
     if (mx_state() != MX_ONLINE && mx_state() != MX_RETRY)
@@ -843,11 +835,12 @@ static const char help[] =
     "Type and press Enter to talk in this window. Esc leaves; Chat stays connected.\n"
     "F2 / Shift+F2  next / previous window     F3  list of windows\n"
     "PgUp / PgDn  scroll back                  Ctrl+W  close this window\n"
-    "F9  set up IRC, sign in or out of Matrix\n\n"
+    "F9  set up IRC, sign in or out of Matrix, give the Matrix recovery key\n\n"
     "/join #channel (Matrix: #room:server)   /part   /msg nick text (Matrix: @name:server)\n"
     "/me does something   /nick name   /connect   /quit\n"
     "IRC: /topic text   /names   /raw IRC-LINE      Matrix: /accept /decline (invitations)\n"
-    "Matrix rooms with end-to-end encryption cannot be read here.";
+    "Matrix: encrypted rooms work like any other. Give your recovery key once (F9) to verify this\n"
+    "device, so others share room keys with it and older messages come from the key backup.";
 
 static void mx_command(const char *c, char *arg)
 {
@@ -915,10 +908,6 @@ static void mx_command(const char *c, char *arg)
     } else if (str_iequal(c, "me")) {
         if (!room || !*arg)
             return;
-        if (b->encrypted) {
-            log_add(cur, R_INFO, "-- not sent: this room is end-to-end encrypted, which Pico-COMP cannot do");
-            return;
-        }
         cp437_to_utf8(arg, strlen(arg), u, sizeof u);
         if (mx_send(b->id, u, true)) {
             char head[48];
@@ -1137,8 +1126,21 @@ static const char *const menu_items[] = {
     "IRC: server, nickname and channels",
     "Matrix: sign in with a password",
     "Matrix: sign in with an access token",
+    "Matrix: recovery key (verify this device)",
     "Matrix: sign out of this device",
 };
+
+static void recovery_cb(const char *text, void *ctx)
+{
+    (void)ctx;
+    if (!text || !*text)
+        return;
+    select_buf(status_buf(N_MX));
+    if (mx_state() == MX_OFF)
+        mx_resume();
+    mx_recovery_key(text);
+    app_redraw();
+}
 
 static void logout_cb(bool yes, void *ctx)
 {
@@ -1166,12 +1168,17 @@ static void menu_cb(int i, void *ctx)
         mx_setup_next();
         break;
     case 3:
-        ui_confirm("Sign this device out of Matrix? Signing in again needs the password.", logout_cb, NULL);
+        ui_password("Recovery key (from setting up recovery in Element)", recovery_cb, NULL);
+        break;
+    case 4:
+        ui_confirm("Sign this device out of Matrix? Signing in again needs the password, and this device's "
+                   "encryption keys are deleted.",
+                   logout_cb, NULL);
         break;
     }
 }
 
-static void setup_menu(void) { ui_choose("Chat set-up", menu_items, mx_signed_in() ? 4 : 3, 0, menu_cb, NULL); }
+static void setup_menu(void) { ui_choose("Chat set-up", menu_items, mx_signed_in() ? 5 : 3, 0, menu_cb, NULL); }
 
 /* F3: every window, with its unread count */
 static char list_text[MAXBUF][64];
@@ -1237,8 +1244,9 @@ static void chat_draw(void)
     }
     const char *state = "";
     if (nbufs && bufs[cur].net == N_MX)
-        state = mx_state() == MX_ONLINE ? "" : mx_state() == MX_OFF ? (mx_signed_in() ? "not connected" : "not signed in")
-                                                                     : mx_status();
+        state = mx_state() == MX_ONLINE ? (!bufs[cur].encrypted ? "" : mx_verified() ? "encrypted" : "encrypted, not verified")
+                : mx_state() == MX_OFF  ? (mx_signed_in() ? "not connected" : "not signed in")
+                                        : mx_status();
     else if (nbufs)
         state = cstate == C_ONLINE ? "" : cstate == C_RETRY ? "offline" : cstate == C_OFF ? "not connected" : "connecting";
     if (*state && (int)strlen(state) + 2 < TERM_COLS - x)

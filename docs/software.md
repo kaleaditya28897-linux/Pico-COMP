@@ -84,6 +84,8 @@ Every program has F1 help and a hotkey bar at the bottom. Esc goes back; Ctrl+S 
   power cut never leaves half a file.
 - `/emmc/settings.cfg` holds settings, including the Wi-Fi, mail and IRC passwords and the Matrix access token (the Matrix password is never stored). Sync never serves
   it, nor any file whose name starts with a dot.
+- `/emmc/.matrix/` holds this device's Matrix encryption keys and the room keys it has received. They
+  are not encrypted on the eMMC, like the access token. Signing out of Matrix deletes the folder.
 
 ## Network
 
@@ -122,9 +124,22 @@ Every program has F1 help and a hotkey bar at the bottom. Esc goes back; Ctrl+S 
   - One HTTPS connection long-polls `/sync` (30 s); a second carries sends, joins and the rest, so a
     message goes out at once. Answers are parsed as they stream in (`core/src/json.c`), so a sync of
     any size needs about 3 KB.
-  - Unencrypted rooms only. End-to-end encryption (Olm/Megolm) is not implemented: encrypted rooms
-    show "[encrypted message]" and refuse to send. Element encrypts new direct chats by default;
-    `/msg` from Pico-COMP starts an unencrypted one.
+  - End-to-end encryption (`core/src/matrix_e2e.c`, primitives in `core/src/olm.c`), compatible with
+    Element:
+    - At sign-in the device uploads its identity keys, one-time keys and a fallback key.
+    - Room keys arrive as Olm to-device messages. A message that arrives before its key waits in
+      `/emmc/.matrix/pending` and is shown when the key comes.
+    - Sending shares the room's Megolm session with the members' devices first. A device gets it
+      only if its owner cross-signed it, or if the owner has no cross-signing keys at all. Each
+      person's master key is trusted the first time it is seen (TOFU). A new session starts after
+      100 messages, after a week, or when someone who had the session should no longer read the
+      room.
+    - Giving the account's recovery key (F9 in Chat) does two things. It cross-signs this device
+      with the self-signing key from secret storage, so other people's clients trust it. It also
+      opens the key backup: older messages are fetched from the backup as they are needed, and new
+      sessions are added to it.
+    - Replayed messages are refused, and so are messages whose sender doesn't own the session.
+    - New direct chats (`/msg`) are created encrypted, as Element does.
   - Each room gets a window (30 in all, shared with IRC); new messages from rooms beyond that show
     in the Matrix window.
 - **Sync:** plain HTTP on the local network, behind a 6-digit PIN shown on the screen and a session
@@ -144,6 +159,10 @@ Several tests drive the programs end to end against real servers on the loopback
 
 - Python TLS servers for Gemini, Gopher and HTTP; an IMAP, SMTP and STARTTLS server; IRC; a Matrix
   homeserver; RSS and Atom; a Telnet server.
+- For Matrix encryption, other devices driven by vodozemac (Matrix.org's Olm/Megolm library). These
+  tests and the Olm/Megolm interop tests run only when `VODOZEMAC_PYTHON` names a Python that has
+  `vodozemac` and `cryptography` installed (`pip install vodozemac cryptography` in a venv). Without
+  it they are skipped.
 - An HTTP client for Sync.
 - A real OpenSSH `sshd` for SSH, including forced rekeying.
 
@@ -169,5 +188,10 @@ protocol. Both images must come from the same build.
   and SD timing, the charger set-up and the Wi-Fi bring-up are written from datasheets and tested
   only in the simulator and the link tests.
 - SSH: one session per connection, no port forwarding, no agent, no SFTP (use Sync or XMODEM).
-- Matrix: no end-to-end encryption, no images or files (shown by name), no reactions or threads.
+- Matrix: no images or files (shown by name), no reactions or threads. Encryption covers what Chat
+  needs, with these gaps:
+  - No interactive verification (emoji or QR); use the recovery key.
+  - No key sharing between your own devices on request, and no setting up recovery from the device.
+  - Sending works in encrypted rooms of up to 100 members and 100 devices. Larger rooms can be
+    read, but sending to them fails with a message saying why.
 - Bluetooth is not used.
