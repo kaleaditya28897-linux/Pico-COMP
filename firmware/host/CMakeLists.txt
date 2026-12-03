@@ -13,7 +13,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
-file(GLOB CORE_SRC ${FW}/core/src/*.c ${FW}/core/apps/*.c)
+file(GLOB CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
 set(HOST_SRC ${FW}/host/sys_host.c ${FW}/host/vfs_posix.c ${FW}/host/net_posix.c)
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wshadow -Wformat=2 -fno-common)
@@ -29,7 +29,7 @@ target_link_libraries(comp_core PUBLIC m)
 add_executable(comp_sim ${FW}/host/host_main.c)
 target_link_libraries(comp_sim comp_core)
 
-file(GLOB TEST_SRC ${FW}/tests/*.c)
+file(GLOB TEST_SRC CONFIGURE_DEPENDS ${FW}/tests/*.c)
 add_executable(comp_tests ${TEST_SRC})
 target_link_libraries(comp_tests comp_core)
 

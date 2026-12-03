@@ -1,5 +1,6 @@
 /* Test runner and system helpers (see test.h). */
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "test.h"
@@ -95,18 +96,30 @@ const char *data_path(const char *rel)
 
 int main(int argc, char **argv)
 {
-    snprintf(root, sizeof root, "/tmp/comp-tests-%d", (int)getpid());
+    snprintf(root, sizeof root, "/tmp/comp-tests-%d", (int)getpid());   /* the children share it in turn */
     int run_n = 0;
     for (int i = 0; i < ntests; i++) {
         if (argc > 1 && !strstr(tests[i].name, argv[1]))
             continue;
-        int before = test_failures;
-        sys_reset();
-        tests[i].fn();
+        /* each test in its own process: apps keep their state in statics */
+        fflush(stdout);
+        pid_t pid = fork();
+        if (pid == 0) {
+            test_failures = 0;
+            sys_reset();
+            tests[i].fn();
+            if (test_failures && getenv("DUMP"))
+                dump_screen();
+            fflush(stdout);
+            _exit(test_failures ? 1 : 0);
+        }
+        int st = 0;
+        waitpid(pid, &st, 0);
+        bool ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        if (!ok)
+            test_failures++;
         run_n++;
-        printf("%s %s\n", test_failures == before ? "ok  " : "FAIL", tests[i].name);
-        if (test_failures != before && getenv("DUMP"))
-            dump_screen();
+        printf("%s %s%s\n", ok ? "ok  " : "FAIL", tests[i].name, WIFSIGNALED(st) ? " (crashed)" : "");
     }
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

@@ -22,7 +22,9 @@ size_t str_copy(char *dst, const char *src, size_t n)
 
 size_t str_cat(char *dst, const char *src, size_t n)
 {
-    size_t d = strnlen(dst, n);
+    size_t d = 0;
+    while (d < n && dst[d])
+        d++;
     if (d >= n)
         return d + strlen(src);
     return d + str_copy(dst + d, src, n - d);
