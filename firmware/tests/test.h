@@ -44,6 +44,7 @@ void keys(const char *s);              /* type text (\n = Enter) and run until c
 void key(int k);                       /* one key and run */
 bool screen_has(const char *text);     /* anywhere on screen */
 int screen_find(const char *text);     /* row containing text or -1 */
+bool select_item(const char *text);    /* arrows until the row showing text is selected */
 const char *row(int y);                /* row text */
 void dump_screen(void);
 const char *data_path(const char *rel);   /* host path of a /emmc file, e.g. "emmc/todo.txt" */

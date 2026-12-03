@@ -81,6 +81,23 @@ int screen_find(const char *text)
 
 bool screen_has(const char *text) { return screen_find(text) >= 0; }
 
+/* moves the selection (Down, then Up) until the row showing text is highlighted */
+bool select_item(const char *text)
+{
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < 60; i++) {
+            int y = screen_find(text);
+            if (y >= 0) {
+                const char *r = row(y);
+                int x = (int)(strstr(r, text) - r);
+                if (term_cell(x, y).attr == A_SELECT)
+                    return true;
+            }
+            key(pass ? KEY_UP : KEY_DOWN);
+        }
+    return false;
+}
+
 void dump_screen(void)
 {
     for (int y = 0; y < term_rows(); y++)

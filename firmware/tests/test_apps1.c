@@ -109,15 +109,7 @@ TEST(files_browse_copy_rename_delete)
     vfs_write_all("/emmc/docs/letter.txt", "Hello", 5);
     key(KEY_FN | KEY_F3);
     CHECK(screen_has("docs/"));
-    int y = screen_find("docs/");
-    for (int i = 0; i < 20 && !strstr(row(y), "docs/"); i++)
-        ;
-    /* go into docs: select it by moving down until it is highlighted */
-    for (int i = 0; i < 10; i++) {
-        if (term_cell(1, screen_find("docs/")).attr == A_SELECT)
-            break;
-        key(KEY_DOWN);
-    }
+    CHECK(select_item("docs/"));
     key(KEY_ENTER);
     CHECK(screen_has("letter.txt"));
     key(KEY_DOWN);                               /* past ".." */
