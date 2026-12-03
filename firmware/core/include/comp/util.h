@@ -21,7 +21,11 @@ bool str_iequal(const char *a, const char *b);
 const char *str_istr(const char *hay, const char *needle);   /* case-insensitive strstr */
 int str_split(char *s, char sep, char **fields, int max);    /* in place */
 uint8_t cp437_from_unicode(uint32_t cp);                /* the screen's character set; '?' if none */
-size_t utf8_fold(char *buf, size_t len);                /* UTF-8 text to CP437 in place; returns the new length */
+extern const uint16_t cp437_unicode[128];               /* CP437 128..255 as Unicode */
+size_t cp437_to_utf8(const char *in, size_t n, char *out, size_t cap);   /* NUL-terminated; stops when full */
+size_t utf8_fold(char *buf, size_t len);
+size_t base64_encode(const void *in, size_t n, char *out, size_t cap);   /* NUL-terminated; 0 if it does not fit */
+long base64_decode(const char *in, size_t n, void *out, size_t cap);     /* skips spaces/newlines; -1 bad or too long */                /* UTF-8 text to CP437 in place; returns the new length */
 
 /* settings: key = value lines in /emmc/settings.cfg */
 const char *cfg_get(const char *key, const char *def);

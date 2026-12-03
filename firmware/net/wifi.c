@@ -665,6 +665,49 @@ bool wifi_on_frame(uint8_t type, const uint8_t *p, size_t len)
             fail(id, "The server's name was not found");
         return true;
     }
+    case MSG_SOCK_STARTTLS: {
+        if (len < 7 || p[0] >= LINK_SOCKETS || !socks[p[0]].used)
+            return true;
+        int id = p[0];
+        nsock_t *s = &socks[id];
+        if (s->state != S_OPEN || s->tls || !s->pcb || !p[1]) {
+            fail(id, "Cannot start a secure connection here");
+            return true;
+        }
+        uint32_t ui_time = link_u32(p + 2);
+        if (ui_time > 1700000000u && !net_time) {
+            net_time = ui_time;
+            net_time_ms = tls_ms();
+        }
+        char host[LINK_MAX_PAYLOAD];
+        memcpy(host, p + 6, len - 6);
+        host[len - 6] = 0;
+        for (int k = 0; k < NTLS; k++)
+            if (!tls_used[k]) {
+                s->tls_slot = (int8_t)k;
+                break;
+            }
+        if (s->tls_slot < 0) {
+            fail(id, "Too many secure connections open");
+            return true;
+        }
+        tls_used[s->tls_slot] = true;
+        s->tls_mode = p[1];
+        if (s->unacked_rx) {                   /* plain bytes the UI has not acknowledged: TLS reads ahead */
+            tcp_recved(s->pcb, s->unacked_rx);
+            s->unacked_rx = 0;
+        }
+        s->tls = tls_new(tls_blocks[s->tls_slot], TLS_HEAP, host, s->tls_mode, now_unix(), bio_send, bio_recv, s);
+        if (!s->tls) {
+            tls_release(s);
+            fail(id, "Out of memory for the secure connection");
+            return true;
+        }
+        s->state = S_CONNECTING;
+        s->handshaking = true;
+        tls_step(id);
+        return true;
+    }
     case MSG_SOCK_LISTEN: {
         if (len < 3 || p[0] >= LINK_SOCKETS)
             return true;

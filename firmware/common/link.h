@@ -59,6 +59,8 @@ typedef enum {
     MSG_TIME_SYNC = 0x49,      /* start SNTP now (if Wi-Fi is up) */
     MSG_CHARGE_LIMIT = 0x4A,   /* u16 charge current mA, u16 input current limit mA */
     MSG_KEY_RESCAN = 0x4B,     /* resend the keys that are held (after the UI restarts) */
+    MSG_SOCK_STARTTLS = 0x4C,  /* u8 id, u8 tls mode, u32 UI clock, host name: an open plain socket
+                                  becomes TLS; SOCK_STATE OPEN again after the handshake */
 
     /* both ways */
     MSG_SOCK_DATA = 0x80,      /* u8 id, bytes */

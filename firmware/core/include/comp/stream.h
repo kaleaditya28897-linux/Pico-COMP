@@ -30,6 +30,9 @@ int stream_read(stream_t *s, void *buf, size_t n);           /* received bytes, 
 int stream_gets(stream_t *s, char *line, int max);           /* a line without CR/LF, or -1 if none */
 bool stream_idle(const stream_t *s);           /* nothing queued to send */
 int stream_socket(const stream_t *s);          /* the net.h socket, -1 if none */
+/* STARTTLS: once the server has said go ahead, the open stream turns TLS (CONNECTING until done).
+ * Anything still unread is discarded, as the protocol requires. */
+bool stream_starttls(stream_t *s, tls_mode_t tls);
 void stream_close(stream_t *s);
 
 #define STREAM_INBUF 4096

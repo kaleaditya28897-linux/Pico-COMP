@@ -320,3 +320,93 @@ bool parse_time(const char *s, int *h, int *min)
     *min = b;
     return true;
 }
+
+/* ---------- base64 ---------- */
+
+static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+size_t base64_encode(const void *in, size_t n, char *out, size_t cap)
+{
+    const uint8_t *p = in;
+    size_t need = (n + 2) / 3 * 4;
+    if (need + 1 > cap)
+        return 0;
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        out[o++] = b64[v >> 18 & 63];
+        out[o++] = b64[v >> 12 & 63];
+        out[o++] = i + 1 < n ? b64[v >> 6 & 63] : '=';
+        out[o++] = i + 2 < n ? b64[v & 63] : '=';
+    }
+    out[o] = 0;
+    return o;
+}
+
+long base64_decode(const char *in, size_t n, void *out, size_t cap)
+{
+    uint8_t *o = out;
+    size_t len = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = in[i];
+        int v;
+        if (c >= 'A' && c <= 'Z')
+            v = c - 'A';
+        else if (c >= 'a' && c <= 'z')
+            v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9')
+            v = c - '0' + 52;
+        else if (c == '+' || c == '-')
+            v = 62;
+        else if (c == '/' || c == '_')
+            v = 63;
+        else if (c == '=')
+            break;
+        else if (c == ' ' || c == '\r' || c == '\n' || c == '\t')
+            continue;
+        else
+            return -1;
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (len >= cap)
+                return -1;
+            o[len++] = (uint8_t)(acc >> bits);
+        }
+    }
+    return (long)len;
+}
+
+size_t cp437_to_utf8(const char *in, size_t n, char *out, size_t cap)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = (uint8_t)in[i];
+        uint32_t u = c < 128 ? c : cp437_unicode[c - 128];
+        char t[3];
+        size_t k;
+        if (u < 0x80) {
+            t[0] = (char)u;
+            k = 1;
+        } else if (u < 0x800) {
+            t[0] = (char)(0xC0 | u >> 6);
+            t[1] = (char)(0x80 | (u & 0x3F));
+            k = 2;
+        } else {
+            t[0] = (char)(0xE0 | u >> 12);
+            t[1] = (char)(0x80 | (u >> 6 & 0x3F));
+            t[2] = (char)(0x80 | (u & 0x3F));
+            k = 3;
+        }
+        if (o + k + 1 > cap)
+            break;
+        memcpy(out + o, t, k);
+        o += k;
+    }
+    if (cap)
+        out[o] = 0;
+    return o;
+}

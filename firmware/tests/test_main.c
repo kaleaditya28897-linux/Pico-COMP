@@ -136,7 +136,10 @@ int main(int argc, char **argv)
         if (!ok)
             test_failures++;
         run_n++;
-        printf("%s %s%s\n", ok ? "ok  " : "FAIL", tests[i].name, WIFSIGNALED(st) ? " (crashed)" : "");
+        if (WIFSIGNALED(st))
+            printf("FAIL %s (crashed: signal %d)\n", tests[i].name, WTERMSIG(st));
+        else
+            printf("%s %s\n", ok ? "ok  " : "FAIL", tests[i].name);
     }
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

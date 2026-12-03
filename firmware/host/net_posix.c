@@ -283,6 +283,22 @@ int net_recv(int s, void *buf, size_t n)
     return r;
 }
 
+bool net_starttls(int s, const char *host, int tls_mode)
+{
+    if (net_state(s) != SOCK_OPEN || socks[s].tls || tls_mode == TLS_MODE_NONE)
+        return false;
+    socks[s].block = malloc(TLS_HEAP);
+    socks[s].tls = tls_new(socks[s].block, TLS_HEAP, host, tls_mode, (uint32_t)sys_time(), raw_send, raw_recv,
+                           (void *)(intptr_t)s);
+    socks[s].tls_info = false;
+    if (!socks[s].tls) {
+        fail(s, "Out of memory for the secure connection");
+        return true;
+    }
+    socks[s].st = SOCK_CONNECTING;           /* update() runs the handshake (TCP is already up) */
+    return true;
+}
+
 bool net_tls_info(int s, uint8_t *verify, uint8_t fp[32])
 {
     if (s < 0 || s >= NET_MAX_SOCKETS || !socks[s].tls_info)

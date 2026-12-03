@@ -293,15 +293,14 @@ void comp_step(void)
                 front->key(k);
         }
     }
-    bool polling = false;
-    if (!standby)
-        for (int i = 0; i < app_count; i++) {
-            const app_t *a = app_list[i];
-            if (a->poll && (a == front || a->background)) {
-                a->poll();
-                polling = true;
-            }
+    bool polling = false;                /* background network apps keep going in standby too */
+    for (int i = 0; i < app_count; i++) {
+        const app_t *a = app_list[i];
+        if (a->poll && ((a == front && !standby) || a->background)) {
+            a->poll();
+            polling = true;
         }
+    }
     if (now - last_tick >= TICK_MS) {
         last_tick = now;
         for (int i = 0; i < app_count; i++) {

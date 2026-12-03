@@ -216,6 +216,21 @@ void stream_poll(stream_t *s)
         pump(s);
 }
 
+bool stream_starttls(stream_t *s, tls_mode_t tls)
+{
+    if (!s || s->st != STREAM_OPEN || tls == TLS_NONE)
+        return false;
+    s->in_len = 0;
+    s->tls = tls;
+    if (!net_starttls(s->sock, s->host, (int)tls)) {
+        fail(s, "The secure connection could not start");
+        return false;
+    }
+    s->st = STREAM_CONNECTING;
+    s->wait_since = sys_ms();
+    return true;
+}
+
 stream_state_t stream_state(const stream_t *s)
 {
     if (!s)

@@ -160,6 +160,22 @@ bool net_tls_info(int s, uint8_t *verify, uint8_t fp[32])
 
 const char *net_error(int s) { return s >= 0 && s < LINK_SOCKETS ? socks[s].err : ""; }
 
+bool net_starttls(int s, const char *host, int tls_mode)
+{
+    if (!valid(s) || socks[s].st != SOCK_OPEN)
+        return false;
+    socks[s].st = SOCK_CONNECTING;
+    socks[s].tls_info = false;
+    uint8_t b[LINK_MAX_PAYLOAD];
+    size_t hl = MIN(strlen(host), LINK_MAX_PAYLOAD - 6);
+    b[0] = (uint8_t)s;
+    b[1] = (uint8_t)tls_mode;
+    link_put32(b + 2, (uint32_t)sys_time());
+    memcpy(b + 6, host, hl);
+    send(MSG_SOCK_STARTTLS, b, 6 + hl);
+    return true;
+}
+
 int net_listen(int port)
 {
     int s = free_slot();

@@ -39,6 +39,9 @@ int net_connect_tls(const char *host, int port, int tls_mode);
  * certificate's SHA-256; false if not known */
 bool net_tls_info(int s, uint8_t *verify, uint8_t fp[32]);
 const char *net_error(int s);                  /* why a socket is SOCK_ERROR ("" if not known) */
+/* STARTTLS: an open plain socket becomes TLS (SOCK_CONNECTING until the handshake ends). Call it only
+ * when the server has agreed and nothing is in flight. */
+bool net_starttls(int s, const char *host, int tls_mode);
 int net_listen(int port);                      /* listening socket id or -1 */
 int net_accept(int listener);                  /* new socket id or -1 if none pending */
 sock_state_t net_state(int s);
