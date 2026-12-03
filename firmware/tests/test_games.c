@@ -71,3 +71,26 @@ TEST(dungeon_starts_moves_and_saves)
     vfs_entry_t e;
     CHECK(vfs_stat("/emmc/games/dungeon.sav", &e) == 0 || cfg_get_int("hs_dungeon", 0) > 0);
 }
+
+TEST(typing_lesson_scores)
+{
+    app_open("typing", NULL);
+    run(2);
+    CHECK(select_item("Sentences"));
+    key(KEY_ENTER);
+    const char *t = "A quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. "
+                    "How vexingly quick daft zebras jump. The five boxing wizards jump quickly.";
+    key('B');                                    /* one mistake, then fixed */
+    key(KEY_BACKSPACE);
+    for (const char *p = t; *p; p++) {
+        key(*p);
+        run(4);                                  /* about 80 ms a key */
+    }
+    CHECK(screen_has("Finished:"));
+    CHECK(screen_has("99% accurate"));
+    int best = cfg_get_int("typing_19", 0);      /* lesson 20, Sentences: the best result is kept */
+    CHECK(best > 30 && best < 200);
+    char shown[24];
+    snprintf(shown, sizeof shown, "%d wpm", best);
+    CHECK(screen_has(shown));
+}
