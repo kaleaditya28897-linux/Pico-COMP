@@ -14,6 +14,9 @@ time_t sys_time(void);                  /* wall clock, seconds since 1970 UTC (0
 void sys_set_time(time_t t);
 void sys_sleep_until_event(uint32_t max_ms); /* idle: WFI on the device, poll on the host */
 
+/* random bytes for keys and nonces (the RP2350's TRNG on the device, getrandom() on the host) */
+void sys_random(void *buf, size_t n);
+
 /* input: next key from the keyboard (KEY_* code, 0 = none) */
 int sys_key(void);
 

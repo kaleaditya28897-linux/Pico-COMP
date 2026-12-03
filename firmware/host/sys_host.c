@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <termios.h>
 #include <fcntl.h>
+#include <sys/random.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -345,3 +346,15 @@ bool sys_usb_drive_start(void)
 void sys_usb_drive_stop(void) { usb_state = USBDRIVE_OFF; }
 usbdrive_t sys_usb_drive_state(void) { return usb_state; }
 void host_usb_eject(void) { if (usb_state != USBDRIVE_OFF) usb_state = USBDRIVE_EJECTED; }
+
+void sys_random(void *buf, size_t n)
+{
+    uint8_t *b = buf;
+    while (n) {
+        ssize_t r = getrandom(b, n, 0);
+        if (r <= 0)
+            continue;
+        b += r;
+        n -= (size_t)r;
+    }
+}

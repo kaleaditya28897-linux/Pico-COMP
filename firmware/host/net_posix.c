@@ -70,7 +70,7 @@ int net_connect(const char *host, int port)
         return -1;
     char ps[8];
     snprintf(ps, sizeof ps, "%d", port);
-    struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *res;
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *res;   /* IPv4, like the device */
     if (getaddrinfo(host, ps, &hints, &res))
         return -1;
     int fd = socket(res->ai_family, SOCK_STREAM, 0);

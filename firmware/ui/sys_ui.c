@@ -19,6 +19,7 @@
 #include "hardware/watchdog.h"
 #include "pico/aon_timer.h"
 #include "pico/bootrom.h"
+#include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "pins.h"
 #include "platform_ui.h"
@@ -456,6 +457,18 @@ void sys_log(const char *fmt, ...)
     buf[n++] = '\r';
     buf[n++] = '\n';
     usb_log(buf, (size_t)n);
+}
+
+/* ---------- randomness: pico_rand mixes the RP2350 TRNG with other entropy ---------- */
+
+void sys_random(void *buf, size_t n)
+{
+    uint8_t *b = buf;
+    while (n) {
+        uint32_t r = get_rand_32();
+        for (int i = 0; i < 4 && n; i++, n--)
+            *b++ = (uint8_t)(r >> (8 * i));
+    }
 }
 
 /* ---------- the loop's housekeeping ---------- */

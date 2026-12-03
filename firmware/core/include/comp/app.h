@@ -23,6 +23,7 @@ typedef struct app {
     void (*tick)(void);        /* ~10 Hz while in front, or always if background */
     void (*draw)(void);        /* repaint everything between the bars and set the hotkey bar */
     void (*save)(void);        /* write unsaved work now (low battery, power off) */
+    void (*poll)(void);        /* optional: every turn of the main loop while in front (network I/O) */
     bool background;
 } app_t;
 

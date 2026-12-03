@@ -292,6 +292,8 @@ void comp_step(void)
                 front->key(k);
         }
     }
+    if (front && front->poll && !standby)
+        front->poll();
     if (now - last_tick >= TICK_MS) {
         last_tick = now;
         for (int i = 0; i < app_count; i++) {
@@ -319,5 +321,5 @@ void comp_step(void)
             ui_dialog_draw();
     }
     if (!key)
-        sys_sleep_until_event(TICK_MS);
+        sys_sleep_until_event(front && front->poll ? 5 : TICK_MS);   /* network apps: keep data moving */
 }
