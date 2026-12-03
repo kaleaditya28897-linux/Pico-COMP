@@ -9,6 +9,9 @@
 #include "comp/fetch.h"
 #include "comp/mem.h"
 #include "comp/net.h"
+#include "comp/sys.h"
+#include "comp/util.h"
+#include "comp/vfs.h"
 #include "test.h"
 
 TEST(url_parse_resolve)
@@ -228,5 +231,50 @@ TEST(browser_app)
     key(KEY_ESC);
     run(2);
     CHECK(!screen_has("Big"));
+    stop_server();
+}
+
+TEST(feeds_app)
+{
+    int port = 40000 + (getpid() + 9000) % 20000;
+    start_server(port);
+    wifi_enable(true);
+    cfg_set("wifi_ssid", "HomeNet");
+    char list[200];
+    int n = snprintf(list, sizeof list, "# test\nhttp://localhost:%d/rss\nhttp://localhost:%d/atom My Atom\n", port + 2, port + 2);
+    vfs_mkdirs("/emmc/feeds");
+    CHECK(vfs_write_all("/emmc/feeds/feeds.txt", list, (size_t)n) == 0);
+    app_open("feeds", NULL);
+    run(2);
+    key(KEY_F5);
+    CHECK(run_until("3 new", 5000));
+    CHECK(screen_has("Daily & News") && screen_has("2 new") && screen_has("My Atom") && screen_has("1 new"));
+    key(KEY_ENTER);
+    run(2);
+    /* newest first, with dates */
+    CHECK(screen_has("Caf\x82 opens") && screen_has("Older story") && screen_has(" 2 Dec"));
+    key(KEY_ENTER);
+    run(2);
+    if (getenv("DUMP"))
+        dump_screen();
+    CHECK(screen_has("A new caf\x82 & bakery.") && screen_has("http://x/2"));
+    key('n');
+    run(2);
+    CHECK(screen_has("First bold text."));
+    key(KEY_ESC);
+    key(KEY_ESC);
+    run(2);
+    CHECK(screen_has("Daily & News") && !screen_has("2 new") && screen_has("1 new"));
+    /* fetching again adds nothing */
+    key(KEY_F5);
+    CHECK(run_until("Nothing new", 5000));
+    /* the Atom item opens the article in the browser */
+    key(KEY_DOWN);
+    key(KEY_ENTER);
+    run(2);
+    CHECK(screen_has("Hello Atom"));
+    key(KEY_ENTER);
+    run(2);
+    CHECK(screen_has("Atom summary here.") && screen_has("http://y/post"));
     stop_server();
 }

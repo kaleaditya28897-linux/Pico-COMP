@@ -50,6 +50,19 @@ def http(c):
     elif path == '/chunked':
         c.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n'
                   b'5\r\nHello\r\n7\r\n, world\r\n0\r\n\r\n')
+    elif path == '/rss':
+        body = ('<?xml version="1.0"?><rss version="2.0"><channel><title>Daily &amp; News</title><link>http://x/</link>'
+                '<item><title>Older story</title><link>http://x/1</link><pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate>'
+                '<description>First &lt;b&gt;bold&lt;/b&gt; text.</description></item>'
+                '<item><title><![CDATA[Caf\u00e9 opens]]></title><link>http://x/2</link><pubDate>Wed, 02 Dec 2026 08:00:00 GMT</pubDate>'
+                '<description><![CDATA[<p>A new <a href="/c">caf\u00e9</a> &amp; bakery.</p>]]></description></item>'
+                '</channel></rss>').encode()
+        c.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/rss+xml\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
+    elif path == '/atom':
+        body = (b'<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title type="text">A Blog</title>'
+                b'<entry><title>Hello Atom</title><link rel="alternate" href="http://y/post"/><updated>2026-12-02T10:00:00Z</updated>'
+                b'<summary>Atom summary here.</summary></entry></feed>')
+        c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
     elif path == '/moved':
         c.sendall(b'HTTP/1.1 301 Moved\r\nLocation: /chunked\r\nContent-Length: 0\r\n\r\n')
     else:
