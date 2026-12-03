@@ -118,7 +118,7 @@ TEST(fetch_protocols)
     app_mem_reset();
     wifi_enable(true);
     static fetch_t f;
-    f.s = stream_alloc(true);
+    f.s = stream_alloc();
     char url[128];
 
     snprintf(url, sizeof url, "gemini://localhost:%d/", port);

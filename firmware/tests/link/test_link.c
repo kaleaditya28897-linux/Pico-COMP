@@ -117,11 +117,21 @@ int main(void)
 
     /* a client socket */
     nsent = 0;
-    int s = net_connect("example.org", 1965);
+    int s = net_connect_tls("example.org", 1965, 2);
     CHECK(s == 0 && net_state(s) == SOCK_CONNECTING);
     i = find(MSG_SOCK_CONNECT);
-    CHECK(i >= 0 && sent[i].p[0] == 0 && link_u16(sent[i].p + 1) == 1965 && !memcmp(sent[i].p + 3, "example.org", 11));
+    CHECK(i >= 0 && sent[i].p[0] == 0 && link_u16(sent[i].p + 1) == 1965 && sent[i].p[3] == 2 &&
+          link_u32(sent[i].p + 4) == (uint32_t)sys_time() && sent[i].len == 8 + 11 && !memcmp(sent[i].p + 8, "example.org", 11));
     CHECK(net_send(s, "x", 1) == -1);                        /* not open yet */
+    CHECK(!net_tls_info(s, NULL, NULL));
+    {
+        uint8_t m[34] = {0, 0};
+        for (int k = 0; k < 32; k++)
+            m[2 + k] = (uint8_t)(k * 7);
+        net_says(MSG_SOCK_TLS, (const char *)m, 34);
+        uint8_t v = 9, fp[32];
+        CHECK(net_tls_info(s, &v, fp) && v == 0 && fp[31] == (uint8_t)(31 * 7));
+    }
     net_says(MSG_SOCK_STATE, "\x00\x02", 2);
     CHECK(net_state(s) == SOCK_OPEN);
 
@@ -170,7 +180,10 @@ int main(void)
     net_close(s);
     CHECK(find(MSG_SOCK_CLOSE) >= 0);
     int s2 = net_connect("example.org", 70);
-    CHECK(s2 == 1);
+    CHECK(s2 == 1 && sent[find(MSG_SOCK_CONNECT)].p[3] == 0);
+    CHECK(!*net_error(s2));
+    net_says(MSG_SOCK_ERROR, "\x01Name not found", 15);
+    CHECK(!strcmp(net_error(s2), "Name not found"));
     net_says(MSG_SOCK_DATA, chunk, 5);                       /* late data for the old socket 0: dropped */
     net_says(MSG_SOCK_STATE, "\x00\x00", 2);                 /* FREE */
     int s3 = net_connect("example.org", 80);

@@ -11,7 +11,7 @@
 #include "pins.h"
 
 #define LINK_UART uart0
-#define RX_SIZE 8192
+#define RX_SIZE 16384                 /* a TLS handshake step can keep the loop busy a moment */
 
 static uint8_t rx_ring[RX_SIZE];
 static volatile uint32_t rx_head, rx_tail;

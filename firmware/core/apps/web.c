@@ -709,7 +709,7 @@ static void web_key(int key)
 static void web_enter(const char *arg)
 {
     W = app_mem(sizeof *W);
-    W->f.s = stream_alloc(true);
+    W->f.s = stream_alloc();
     top = 0;
     sel = -1;
     loading = pushed = false;

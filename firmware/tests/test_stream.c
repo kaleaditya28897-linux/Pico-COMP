@@ -12,6 +12,8 @@
 #include "comp/mem.h"
 #include "comp/net.h"
 #include "comp/stream.h"
+#include "comp/tls.h"
+#include "comp/util.h"
 #include "test.h"
 
 static bool wait_open(stream_t *s, int ms)
@@ -71,7 +73,7 @@ TEST(stream_plain_tcp)
     close(l);
     app_mem_reset();
     wifi_enable(true);
-    stream_t *s = stream_alloc(false);
+    stream_t *s = stream_alloc();
     CHECK(stream_connect(s, "127.0.0.1", ntohs(a.sin_port), TLS_NONE));
     CHECK(stream_printf(s, "ping %d\n", 42) == 8);  /* queued while connecting */
     CHECK(wait_open(s, 2000));
@@ -180,22 +182,24 @@ TEST(stream_tls)
     int port = 20000 + getpid() % 20000;
     app_mem_reset();
     wifi_enable(true);
-    stream_t *s = stream_alloc(true);
+    stream_t *s = stream_alloc();
     char line[128];
 
     /* trusted: the handshake completes and data flows (s_server -rev reverses each line);
      * the handshake has been answered once a reply line comes back */
-    stream_trust_der(ca_der, ca_len);
+    tls_trust_der(ca_der, ca_len);
     pid_t pid = serve(port, "srv.pem", "srv.key");
     CHECK(stream_connect(s, "localhost", port, TLS_VERIFY));
     CHECK(wait_open(s, 5000));
     CHECK(stream_printf(s, "secure hello\n") > 0);
     CHECK(wait_line(s, line, sizeof line, 5000) >= 0 && !strcmp(line, "olleh eruces"));
+    if (getenv("STREAM_DEBUG"))
+        printf("    TLS heap peak %zu bytes\n", host_tls_peak(stream_socket(s)));
     stream_close(s);
     stop(pid);
 
     /* the same server without the root: refused */
-    stream_trust_der(NULL, 0);
+    tls_trust_der(NULL, 0);
     pid = serve(port + 1, "srv.pem", "srv.key");
     CHECK(stream_connect(s, "localhost", port + 1, TLS_VERIFY));
     CHECK(!wait_open(s, 5000));
@@ -204,7 +208,7 @@ TEST(stream_tls)
     stop(pid);
 
     /* the right root but the wrong name */
-    stream_trust_der(ca_der, ca_len);
+    tls_trust_der(ca_der, ca_len);
     pid = serve(port + 2, "srv.pem", "srv.key");
     CHECK(stream_connect(s, "127.0.0.1", port + 2, TLS_VERIFY));
     CHECK(!wait_open(s, 5000) && strstr(stream_error(s), "different name"));
@@ -228,4 +232,34 @@ TEST(stream_tls)
     CHECK(wait_open(s, 5000));
     stream_close(s);
     stop(pid);
+}
+
+/* Optional, needs the internet: STREAM_REAL="host:port host:port ..." connects to each with
+ * certificate checks and reports the TLS heap peak (used to size STREAM_TLS_HEAP). */
+TEST(stream_real_servers)
+{
+    const char *list = getenv("STREAM_REAL");
+    if (!list)
+        return;
+    char buf[512];
+    str_copy(buf, list, sizeof buf);
+    app_mem_reset();
+    wifi_enable(true);
+    stream_t *s = stream_alloc();
+    for (char *tok = strtok(buf, " "); tok; tok = strtok(NULL, " ")) {
+        char *c = strchr(tok, ':');
+        if (!c)
+            continue;
+        *c = 0;
+        stream_connect(s, tok, atoi(c + 1), TLS_VERIFY);
+        bool ok = wait_open(s, 15000);
+        if (!ok) {
+            uint8_t v = 0;
+            bool info = net_tls_info(stream_socket(s), &v, NULL);
+            printf("    (state %d, sock %d, net state %d, tls info %d verify 0x%x, net error '%s')\n", stream_state(s),
+                   stream_socket(s), net_state(stream_socket(s)), info, v, net_error(stream_socket(s)));
+        }
+        printf("    %-28s %-6s peak %6zu  %s\n", tok, ok ? "ok" : "FAIL", host_tls_peak(stream_socket(s)), ok ? "" : stream_error(s));
+        stream_close(s);
+    }
 }

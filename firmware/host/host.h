@@ -29,5 +29,6 @@ void host_set_input(int pin, int level, uint32_t count);   /* expansion inputs 0
 void host_sensors(bool present);                       /* fake BME280 (0x76) and SHT31 (0x44) */
 void host_usb_pc(bool connected);                     /* a PC on USB-C port 1 */
 void host_usb_eject(void);                             /* the PC ejects the drives */
+size_t host_tls_peak(int sock);                         /* TLS heap peak of a socket (sizing TLS_HEAP) */
 
 #endif

@@ -18,6 +18,9 @@ typedef struct {
     uint16_t credit;               /* bytes we may still send */
     uint8_t pending_accepts;       /* listeners: connections waiting */
     bool closing;                  /* closed here, waiting for the NET MCU's SOCK_STATE FREE */
+    bool tls_info;
+    uint8_t verify, fp[32];
+    char err[80];
 } lsock_t;
 
 static lsock_t socks[LINK_SOCKETS];
@@ -119,24 +122,43 @@ static void reset_slot(int s, sock_state_t st)
     k->credit = LINK_WINDOW;
     k->pending_accepts = 0;
     k->closing = false;
+    k->tls_info = false;
+    k->err[0] = 0;
 }
 
 static bool valid(int s) { return s >= 0 && s < LINK_SOCKETS && socks[s].st != SOCK_FREE && !socks[s].closing; }
 
-int net_connect(const char *host, int port)
+int net_connect_tls(const char *host, int port, int tls_mode)
 {
     int s = free_slot();
     if (s < 0 || wstate != WIFI_CONNECTED)
         return -1;
     reset_slot(s, SOCK_CONNECTING);
     uint8_t b[LINK_MAX_PAYLOAD];
-    size_t hl = MIN(strlen(host), LINK_MAX_PAYLOAD - 3);
+    size_t hl = MIN(strlen(host), LINK_MAX_PAYLOAD - 8);
     b[0] = (uint8_t)s;
     link_put16(b + 1, (uint16_t)port);
-    memcpy(b + 3, host, hl);
-    send(MSG_SOCK_CONNECT, b, 3 + hl);
+    b[3] = (uint8_t)tls_mode;
+    link_put32(b + 4, (uint32_t)sys_time());
+    memcpy(b + 8, host, hl);
+    send(MSG_SOCK_CONNECT, b, 8 + hl);
     return s;
 }
+
+int net_connect(const char *host, int port) { return net_connect_tls(host, port, 0); }
+
+bool net_tls_info(int s, uint8_t *verify, uint8_t fp[32])
+{
+    if (s < 0 || s >= LINK_SOCKETS || !socks[s].tls_info)
+        return false;
+    if (verify)
+        *verify = socks[s].verify;
+    if (fp)
+        memcpy(fp, socks[s].fp, 32);
+    return true;
+}
+
+const char *net_error(int s) { return s >= 0 && s < LINK_SOCKETS ? socks[s].err : ""; }
 
 int net_listen(int port)
 {
@@ -292,6 +314,20 @@ bool netlink_on_frame(uint8_t type, const uint8_t *p, size_t len)
             if (st == SOCK_OPEN && socks[p[0]].st == SOCK_LISTENING)
                 return true;
             socks[p[0]].st = st;
+        }
+        return true;
+    case MSG_SOCK_TLS:
+        if (len >= 34 && valid(p[0])) {
+            socks[p[0]].tls_info = true;
+            socks[p[0]].verify = p[1];
+            memcpy(socks[p[0]].fp, p + 2, 32);
+        }
+        return true;
+    case MSG_SOCK_ERROR:
+        if (len >= 1 && valid(p[0])) {
+            size_t n = MIN(len - 1, sizeof socks[0].err - 1);
+            memcpy(socks[p[0]].err, p + 1, n);
+            socks[p[0]].err[n] = 0;
         }
         return true;
     case MSG_ACCEPT_READY:

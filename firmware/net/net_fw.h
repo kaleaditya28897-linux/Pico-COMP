@@ -26,6 +26,7 @@ void power_init(void);
 void power_poll(void);                /* battery report, USB role, charge limits */
 void power_off(void);                 /* ship mode */
 void power_set_limits(uint16_t charge_ma, uint16_t input_ma);
+void power_clock_changed(void);       /* clk_sys/clk_peri changed: redo the I2C timing */
 
 /* wifi.c: CYW43 + lwIP, sockets for the UI MCU */
 void wifi_init(void);

@@ -11,6 +11,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define NET_MAX_SOCKETS 8
 
@@ -31,6 +32,13 @@ const char *wifi_ip(void);              /* dotted quad or "" */
 typedef enum { SOCK_FREE, SOCK_CONNECTING, SOCK_OPEN, SOCK_LISTENING, SOCK_CLOSED, SOCK_ERROR } sock_state_t;
 
 int net_connect(const char *host, int port);   /* starts DNS + connect: socket id or -1 */
+/* the same with TLS (tls.h TLS_MODE_*), done by the socket layer (on the device the NET MCU): the
+ * socket turns SOCK_OPEN after the handshake and carries plain text */
+int net_connect_tls(const char *host, int port, int tls_mode);
+/* after a TLS socket opened (or failed a certificate check): TLSV_* bits and the server
+ * certificate's SHA-256; false if not known */
+bool net_tls_info(int s, uint8_t *verify, uint8_t fp[32]);
+const char *net_error(int s);                  /* why a socket is SOCK_ERROR ("" if not known) */
 int net_listen(int port);                      /* listening socket id or -1 */
 int net_accept(int listener);                  /* new socket id or -1 if none pending */
 sock_state_t net_state(int s);

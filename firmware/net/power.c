@@ -84,6 +84,8 @@ void power_set_limits(uint16_t chg, uint16_t input)
         wr16(0x03, (uint16_t)(charge_ma / 10));
 }
 
+void power_clock_changed(void) { i2c_set_baudrate(I2C, 400000); }
+
 void power_init(void)
 {
     i2c_init(I2C, 400000);

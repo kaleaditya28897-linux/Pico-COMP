@@ -2,16 +2,23 @@
  * The radio is powered only between MSG_WIFI_ENABLE on and off. Sockets are lwIP raw TCP pcbs that
  * carry bytes for the UI MCU under the link's credit windows (link.h): received data is forwarded as
  * the UI's window allows and acknowledged to the peer (tcp_recved) only when the UI has consumed it,
- * so TCP flow control reaches all the way to the app. SNTP sets the UI's clock after each connect. */
+ * so TCP flow control reaches all the way to the app. SNTP sets the UI's clock after each connect.
+ *
+ * TLS (core/src/tls.c) runs here for sockets the UI opens with a TLS mode: the UI exchanges plain
+ * text, so its RAM stays free for the apps. Each session gets one of NTLS memory blocks. The core runs
+ * at 150 MHz while the radio is on (handshakes take a fraction of a second) and 48 MHz otherwise. */
 #include <string.h>
 
 #include "lwip/dns.h"
 #include "lwip/pbuf.h"
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
+#include "comp/tls.h"
 #include "net_fw.h"
 #include "pico/cyw43_arch.h"
+#include "pico/rand.h"
 #include "pico/stdlib.h"
+#include "hardware/clocks.h"
 
 /* sock_state_t and wifi_state_t values as in core/include/comp/net.h */
 enum { S_FREE, S_CONNECTING, S_OPEN, S_LISTENING, S_CLOSED, S_ERROR };
@@ -29,7 +36,17 @@ typedef struct {
     bool peer_closed;
     uint16_t port;
     int8_t listener;           /* pending accepts: the listener's id */
+    uint8_t tls_mode;
+    int8_t tls_slot;           /* -1: plain */
+    tls_t *tls;
+    bool handshaking;
+    char host[64];
 } nsock_t;
+
+#define NTLS 4
+static uint8_t tls_blocks[NTLS][TLS_HEAP] __attribute__((aligned(8)));
+static bool tls_used[NTLS];
+static uint32_t net_time, net_time_ms;     /* from SNTP or the UI's clock */
 
 static nsock_t socks[LINK_SOCKETS];
 #define NPEND 4
@@ -49,6 +66,25 @@ static void send_state(int id, uint8_t st)
     link_send(MSG_SOCK_STATE, b, 2);
 }
 
+static void send_error(int id, const char *why)
+{
+    uint8_t b[1 + 80] = {(uint8_t)id};
+    size_t n = strlen(why);
+    if (n > 80)
+        n = 80;
+    memcpy(b + 1, why, n);
+    link_send(MSG_SOCK_ERROR, b, 1 + n);
+}
+
+static void fail(int id, const char *why)
+{
+    nsock_t *s = &socks[id];
+    if (why)
+        send_error(id, why);
+    s->state = S_ERROR;
+    send_state(id, S_ERROR);
+}
+
 static void report_wifi(void)
 {
     uint8_t b[6] = {wstate};
@@ -64,11 +100,41 @@ static void report_wifi(void)
 
 /* ---------- moving bytes ---------- */
 
+static void tls_step(int id);
+
 static void forward_rx(int id)
 {
     nsock_t *s = &socks[id];
     uint8_t b[LINK_DATA_CHUNK + 1];
     b[0] = (uint8_t)id;
+    if (s->tls) {
+        if (s->handshaking) {
+            tls_step(id);
+            return;
+        }
+        while (s->credit && s->state == S_OPEN) {
+            uint16_t want = s->credit < LINK_DATA_CHUNK ? s->credit : LINK_DATA_CHUNK;
+            int r = tls_read(s->tls, b + 1, want);
+            if (r == TLS_AGAIN)
+                break;
+            if (r == TLS_EOF) {
+                s->state = S_CLOSED;
+                send_state(id, S_CLOSED);
+                return;
+            }
+            if (r < 0) {
+                fail(id, tls_error(s->tls));
+                return;
+            }
+            link_send(MSG_SOCK_DATA, b, (size_t)r + 1);
+            s->credit = (uint16_t)(s->credit - r);
+        }
+        if (s->state == S_OPEN && s->peer_closed && !s->rxq && !tls_pending(s->tls)) {
+            s->state = S_CLOSED;
+            send_state(id, S_CLOSED);
+        }
+        return;
+    }
     while (s->rxq && s->credit) {
         uint16_t n = s->rxq->tot_len;
         if (n > s->credit)
@@ -92,6 +158,21 @@ static void flush_tx(int id)
     nsock_t *s = &socks[id];
     if (!s->pcb || !s->tx_len || s->state != S_OPEN)
         return;
+    if (s->tls) {
+        int w = tls_write(s->tls, s->tx, s->tx_len);
+        if (w == TLS_AGAIN)
+            return;
+        if (w < 0) {
+            fail(id, tls_error(s->tls));
+            return;
+        }
+        memmove(s->tx, s->tx + w, s->tx_len - w);
+        s->tx_len = (uint16_t)(s->tx_len - w);
+        uint8_t b[3] = {(uint8_t)id};
+        link_put16(b + 1, (uint16_t)w);
+        link_send(MSG_SOCK_ACK, b, 3);
+        return;
+    }
     uint16_t n = tcp_sndbuf(s->pcb);
     if (n > s->tx_len)
         n = s->tx_len;
@@ -104,6 +185,89 @@ static void flush_tx(int id)
     uint8_t b[3] = {(uint8_t)id};
     link_put16(b + 1, n);
     link_send(MSG_SOCK_ACK, b, 3);
+}
+
+/* ---------- TLS ---------- */
+
+void tls_random(void *buf, size_t n)
+{
+    uint8_t *p = buf;
+    while (n) {
+        uint32_t r = get_rand_32();
+        size_t k = n < 4 ? n : 4;
+        memcpy(p, &r, k);
+        p += k;
+        n -= k;
+    }
+}
+
+uint32_t tls_ms(void) { return to_ms_since_boot(get_absolute_time()); }
+
+static uint32_t now_unix(void) { return net_time ? net_time + (tls_ms() - net_time_ms) / 1000 : 0; }
+
+static int bio_send(void *ctx, const uint8_t *buf, size_t n)
+{
+    nsock_t *s = ctx;
+    if (!s->pcb)
+        return -1;
+    uint16_t room = tcp_sndbuf(s->pcb);
+    if (n > room)
+        n = room;
+    if (!n)
+        return 0;
+    if (tcp_write(s->pcb, buf, (u16_t)n, TCP_WRITE_FLAG_COPY) != ERR_OK)
+        return 0;
+    tcp_output(s->pcb);
+    return (int)n;
+}
+
+static int bio_recv(void *ctx, uint8_t *buf, size_t n)
+{
+    nsock_t *s = ctx;
+    if (!s->rxq)
+        return s->peer_closed || !s->pcb ? -1 : 0;
+    uint16_t k = s->rxq->tot_len < n ? s->rxq->tot_len : (uint16_t)n;
+    pbuf_copy_partial(s->rxq, buf, k, 0);
+    s->rxq = pbuf_free_header(s->rxq, k);
+    if (s->pcb)
+        tcp_recved(s->pcb, k);                 /* ciphertext is taken as the UI has room for plain text */
+    return k;
+}
+
+static void tls_release(nsock_t *s)
+{
+    if (s->tls) {
+        tls_free(s->tls);
+        s->tls = NULL;
+    }
+    if (s->tls_slot >= 0)
+        tls_used[s->tls_slot] = false;
+    s->tls_slot = -1;
+}
+
+static void tls_step(int id)
+{
+    nsock_t *s = &socks[id];
+    int r = tls_handshake(s->tls);
+    if (r == TLS_AGAIN) {
+        if ((s->peer_closed && !s->rxq) || !s->pcb) {
+            s->handshaking = false;
+            fail(id, "The server closed the connection");
+        }
+        return;
+    }
+    uint8_t b[34] = {(uint8_t)id, tls_verify(s->tls)};
+    memcpy(b + 2, tls_fingerprint(s->tls), 32);
+    link_send(MSG_SOCK_TLS, b, sizeof b);
+    s->handshaking = false;
+    if (r == TLS_FAIL) {
+        fail(id, tls_error(s->tls));
+        return;
+    }
+    s->state = S_OPEN;
+    send_state(id, S_OPEN);
+    flush_tx(id);
+    forward_rx(id);
 }
 
 static int id_of(nsock_t *s)
@@ -150,7 +314,7 @@ static void on_err(void *arg, err_t err)
     int id = id_of(s);
     if (id >= 0) {
         forward_rx(id);
-        if (s->state != S_CLOSED) {
+        if (s->state != S_CLOSED && s->state != S_ERROR) {
             s->state = err == ERR_RST || err == ERR_CLSD ? S_CLOSED : S_ERROR;
             send_state(id, s->state);
         }
@@ -171,7 +335,16 @@ static err_t on_connected(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     nsock_t *s = arg;
     int id = id_of(s);
-    s->state = err == ERR_OK ? S_OPEN : S_ERROR;
+    if (err != ERR_OK) {
+        fail(id, "Could not connect");
+        return ERR_OK;
+    }
+    if (s->tls) {                              /* open once the handshake is done */
+        s->handshaking = true;
+        tls_step(id);
+        return ERR_OK;
+    }
+    s->state = S_OPEN;
     send_state(id, s->state);
     flush_tx(id);
     return ERR_OK;
@@ -184,22 +357,19 @@ static void dns_done(const char *name, const ip_addr_t *addr, void *arg)
     if (!s->used || s->state != S_CONNECTING || s->pcb)
         return;                                /* closed meanwhile */
     if (!addr) {
-        s->state = S_ERROR;
-        send_state(id, S_ERROR);
+        fail(id, "The server's name was not found");
         return;
     }
     struct tcp_pcb *pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
     if (!pcb) {
-        s->state = S_ERROR;
-        send_state(id, S_ERROR);
+        fail(id, "Out of network memory");
         return;
     }
     attach(s, pcb);
     if (tcp_connect(pcb, addr, s->port, on_connected) != ERR_OK) {
         tcp_abort(pcb);
         s->pcb = NULL;
-        s->state = S_ERROR;
-        send_state(id, S_ERROR);
+        fail(id, "Could not connect");
     }
 }
 
@@ -211,6 +381,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     for (int i = 0; i < NPEND; i++)
         if (!pend[i].used) {
             memset(&pend[i], 0, sizeof pend[i]);
+            pend[i].tls_slot = -1;
             pend[i].used = true;
             pend[i].state = S_OPEN;
             pend[i].listener = (int8_t)listener;
@@ -236,6 +407,7 @@ static void release(int id)
         else if (tcp_close(s->pcb) != ERR_OK)
             tcp_abort(s->pcb);
     }
+    tls_release(s);
     if (s->rxq)
         pbuf_free(s->rxq);
     /* pending accepts of a closed listener go too */
@@ -250,6 +422,7 @@ static void release(int id)
             pend[i].used = false;
         }
     memset(s, 0, sizeof *s);
+    s->tls_slot = -1;
 }
 
 /* ---------- SNTP ---------- */
@@ -262,6 +435,8 @@ static void sntp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_a
         if (secs > 2208988800u) {
             uint8_t b[4];
             link_put32(b, secs - 2208988800u);      /* 1900 -> 1970 */
+            net_time = secs - 2208988800u;
+            net_time_ms = tls_ms();
             link_send(MSG_TIME, b, 4);
         }
     }
@@ -309,11 +484,25 @@ static int scan_cb(void *env, const cyw43_ev_scan_result_t *r)
     return 0;
 }
 
+/* 150 MHz while the radio is on, 48 MHz otherwise; the link UART follows the new clock */
+static void clock_fast(bool on)
+{
+    uint32_t khz = on ? 150000 : 48000;
+    if (clock_get_hz(clk_sys) == khz * 1000)
+        return;
+    uart_tx_wait_blocking(uart0);
+    set_sys_clock_khz(khz, true);
+    clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS, khz * 1000, khz * 1000);
+    uart_set_baudrate(uart0, LINK_BAUD);
+    power_clock_changed();
+}
+
 static void radio(bool on)
 {
     if (on == radio_on)
         return;
     if (on) {
+        clock_fast(true);
         if (cyw43_arch_init()) {
             link_logf("wifi: CYW43 did not start");
             wstate = W_FAILED;
@@ -335,6 +524,7 @@ static void radio(bool on)
             sntp_pcb = NULL;
         }
         cyw43_arch_deinit();
+        clock_fast(false);
         radio_on = false;
         scanning = false;
         wstate = W_OFF;
@@ -342,7 +532,13 @@ static void radio(bool on)
     report_wifi();
 }
 
-void wifi_init(void) {}
+void wifi_init(void)
+{
+    for (int i = 0; i < LINK_SOCKETS; i++)
+        socks[i].tls_slot = -1;
+    for (int i = 0; i < NPEND; i++)
+        pend[i].tls_slot = -1;
+}
 
 bool wifi_busy(void) { return radio_on; }
 
@@ -421,7 +617,7 @@ bool wifi_on_frame(uint8_t type, const uint8_t *p, size_t len)
     }
     case MSG_TIME_SYNC: sntp_next = 0; return true;
     case MSG_SOCK_CONNECT: {
-        if (len < 4 || p[0] >= LINK_SOCKETS)
+        if (len < 9 || p[0] >= LINK_SOCKETS)
             return true;
         int id = p[0];
         release(id);
@@ -430,22 +626,43 @@ bool wifi_on_frame(uint8_t type, const uint8_t *p, size_t len)
         s->state = S_CONNECTING;
         s->credit = LINK_WINDOW;
         s->port = link_u16(p + 1);
+        s->tls_mode = p[3];
+        uint32_t ui_time = link_u32(p + 4);
+        if (ui_time > 1700000000u && !net_time) {   /* the UI's clock, until SNTP answers */
+            net_time = ui_time;
+            net_time_ms = tls_ms();
+        }
         char host[LINK_MAX_PAYLOAD];
-        memcpy(host, p + 3, len - 3);
-        host[len - 3] = 0;
+        memcpy(host, p + 8, len - 8);
+        host[len - 8] = 0;
         if (wstate != W_CONNECTED) {
-            s->state = S_ERROR;
-            send_state(id, S_ERROR);
+            fail(id, "Wi-Fi is not connected");
             return true;
+        }
+        if (s->tls_mode) {
+            for (int k = 0; k < NTLS; k++)
+                if (!tls_used[k]) {
+                    s->tls_slot = (int8_t)k;
+                    break;
+                }
+            if (s->tls_slot < 0) {
+                fail(id, "Too many secure connections open");
+                return true;
+            }
+            tls_used[s->tls_slot] = true;
+            s->tls = tls_new(tls_blocks[s->tls_slot], TLS_HEAP, host, s->tls_mode, now_unix(), bio_send, bio_recv, s);
+            if (!s->tls) {
+                tls_release(s);
+                fail(id, "Out of memory for the secure connection");
+                return true;
+            }
         }
         ip_addr_t a;
         err_t e = dns_gethostbyname(host, &a, dns_done, (void *)(intptr_t)id);
         if (e == ERR_OK)
             dns_done(host, &a, (void *)(intptr_t)id);
-        else if (e != ERR_INPROGRESS) {
-            s->state = S_ERROR;
-            send_state(id, S_ERROR);
-        }
+        else if (e != ERR_INPROGRESS)
+            fail(id, "The server's name was not found");
         return true;
     }
     case MSG_SOCK_LISTEN: {
@@ -523,7 +740,7 @@ bool wifi_on_frame(uint8_t type, const uint8_t *p, size_t len)
             uint32_t c = (uint32_t)s->credit + n;
             s->credit = (uint16_t)(c > LINK_WINDOW ? LINK_WINDOW : c);
             uint16_t r = n < s->unacked_rx ? n : s->unacked_rx;
-            if (s->pcb && r && s->state != S_LISTENING)
+            if (s->pcb && r && s->state != S_LISTENING && !s->tls)
                 tcp_recved(s->pcb, r);         /* open the TCP window as the app reads */
             s->unacked_rx = (uint16_t)(s->unacked_rx - r);
             forward_rx(p[0]);

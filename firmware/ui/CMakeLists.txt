@@ -2,22 +2,17 @@
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
 set(FATFS ${FW}/third_party/fatfs)
-set(MBEDTLS ${PICO_SDK_PATH}/lib/mbedtls)
-file(GLOB MBEDTLS_SRC ${MBEDTLS}/library/*.c)
+list(REMOVE_ITEM CORE_SRC ${FW}/core/src/tls.c ${FW}/core/src/cabundle.c)   # TLS runs on the NET MCU
 
 add_executable(comp_ui
     main.c sys_ui.c link_ui.c dvi_text.c font8x16.c
     drivers/emmc.c drivers/sdcard.c drivers/usb.c
     ${FW}/platform/vfs_fatfs.c ${FW}/platform/net_link.c
     ${FATFS}/ff.c ${FATFS}/ffunicode.c
-    ${MBEDTLS_SRC}
     ${CORE_SRC})
-set_source_files_properties(${MBEDTLS_SRC} PROPERTIES COMPILE_OPTIONS "-w")
-target_compile_definitions(comp_ui PRIVATE MBEDTLS_CONFIG_FILE="comp_mbedtls_config.h")
 set_source_files_properties(${FATFS}/ff.c ${FATFS}/ffunicode.c PROPERTIES COMPILE_OPTIONS "-w")
 pico_generate_pio_header(comp_ui ${CMAKE_CURRENT_LIST_DIR}/drivers/emmc.pio)
-target_include_directories(comp_ui PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${FW}/core/include ${FW}/platform ${FATFS}
-    ${MBEDTLS}/include ${FW}/core/mbedtls)
+target_include_directories(comp_ui PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${FW}/core/include ${FW}/platform ${FATFS})
 target_compile_options(comp_ui PRIVATE -Wall -Wno-unused-parameter -Wno-format-truncation)
 target_link_libraries(comp_ui pico_stdlib pico_aon_timer pico_unique_id pico_rand hardware_dma hardware_irq hardware_pio
     hardware_pwm hardware_i2c hardware_spi hardware_uart hardware_watchdog tinyusb_device tinyusb_host

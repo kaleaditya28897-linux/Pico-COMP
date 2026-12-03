@@ -5,7 +5,7 @@
  * The NET MCU owns the keyboard, the charger and the radio; the UI MCU runs everything else. Keys are
  * sent as raw matrix positions (the UI decodes them with core/src/keymap.c, so a layout change only
  * touches the UI firmware). Sockets: the UI chooses every socket id (0..LINK_SOCKETS-1) and lwIP on the
- * NET side carries the bytes. Each direction has a credit window per socket: a side may have at most
+ * NET side carries the bytes, with TLS done there too when asked (core/src/tls.c). Each direction has a credit window per socket: a side may have at most
  * LINK_WINDOW bytes of SOCK_DATA unacknowledged; the receiver returns credit with SOCK_ACK as its
  * application consumes the data, so neither MCU ever drops bytes.
  *
@@ -24,7 +24,7 @@
 #define LINK_SOCKETS 8
 #define LINK_WINDOW 2048
 #define LINK_DATA_CHUNK 240          /* socket bytes per SOCK_DATA frame (plus the id) */
-#define LINK_PROTOCOL 2              /* bump on any change below; HELLO carries it */
+#define LINK_PROTOCOL 3              /* bump on any change below; HELLO carries it */
 
 typedef enum {
     /* NET -> UI */
@@ -40,6 +40,9 @@ typedef enum {
     MSG_TIME = 0x0A,           /* u32 unix time (from SNTP) */
     MSG_USB_ROLE = 0x0B,       /* u8 link_usb_role_t (TUSB320 attach state) */
     MSG_LOG = 0x0C,            /* text, for the UI's log */
+    MSG_SOCK_TLS = 0x0D,       /* u8 id, u8 verify (tls.h TLSV_*), u8 sha256[32] of the server certificate;
+                                  sent before SOCK_STATE OPEN (or ERROR, if the certificate failed) */
+    MSG_SOCK_ERROR = 0x0E,     /* u8 id, text: why the socket failed; sent before SOCK_STATE ERROR */
 
     /* UI -> NET */
     MSG_PING = 0x40,           /* NET answers with HELLO */
@@ -47,7 +50,9 @@ typedef enum {
     MSG_WIFI_ENABLE = 0x42,    /* u8 on */
     MSG_WIFI_SCAN = 0x43,
     MSG_WIFI_CONNECT = 0x44,   /* u8 ssid_len, ssid, password (rest) */
-    MSG_SOCK_CONNECT = 0x45,   /* u8 id, u16 port, host name (rest) */
+    MSG_SOCK_CONNECT = 0x45,   /* u8 id, u16 port, u8 tls mode (tls.h), u32 UI clock (unix, 0 unknown),
+                                  host name (rest). With TLS the NET MCU does the handshake and the
+                                  socket carries plain text both ways */
     MSG_SOCK_LISTEN = 0x46,    /* u8 id, u16 port */
     MSG_SOCK_ACCEPT = 0x47,    /* u8 listener, u8 new id */
     MSG_SOCK_CLOSE = 0x48,     /* u8 id */

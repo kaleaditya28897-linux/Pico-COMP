@@ -14,6 +14,9 @@ endif()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS ${FW}/core/src/*.c ${FW}/core/apps/*.c)
+# TLS runs below net.h (on the device: the NET MCU), so it goes with the simulator's sockets
+list(REMOVE_ITEM CORE_SRC ${FW}/core/src/tls.c ${FW}/core/src/cabundle.c)
+set(NET_POSIX ${FW}/host/net_posix.c ${FW}/core/src/tls.c ${FW}/core/src/cabundle.c)
 set(HOST_SRC ${FW}/host/sys_host.c)
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wshadow -Wformat=2 -fno-common)
@@ -39,14 +42,14 @@ add_library(comp_base OBJECT ${CORE_SRC} ${HOST_SRC})
 target_include_directories(comp_base PUBLIC ${FW}/core/include ${FW}/common ${FW}/host)
 target_link_libraries(comp_base PUBLIC comp_mbedtls)
 
-add_library(comp_core STATIC $<TARGET_OBJECTS:comp_base> ${FW}/host/vfs_posix.c ${FW}/host/net_posix.c)
+add_library(comp_core STATIC $<TARGET_OBJECTS:comp_base> ${FW}/host/vfs_posix.c ${NET_POSIX})
 target_include_directories(comp_core PUBLIC ${FW}/core/include ${FW}/common ${FW}/host)
 target_link_libraries(comp_core PUBLIC comp_mbedtls m)
 
 # the device's file system code (platform/vfs_fatfs.c + FatFs) on a RAM disk
 set(FATFS ${FW}/third_party/fatfs)
 set_source_files_properties(${FATFS}/ff.c ${FATFS}/ffunicode.c PROPERTIES COMPILE_OPTIONS "-w")
-add_executable(fatfs_tests $<TARGET_OBJECTS:comp_base> ${FW}/host/net_posix.c ${FW}/platform/vfs_fatfs.c ${FATFS}/ff.c ${FATFS}/ffunicode.c
+add_executable(fatfs_tests $<TARGET_OBJECTS:comp_base> ${NET_POSIX} ${FW}/platform/vfs_fatfs.c ${FATFS}/ff.c ${FATFS}/ffunicode.c
     ${FW}/tests/fatfs/test_fatfs.c)
 target_include_directories(fatfs_tests PRIVATE ${FW}/core/include ${FW}/common ${FW}/host ${FW}/platform ${FATFS})
 target_link_libraries(fatfs_tests comp_mbedtls m)
