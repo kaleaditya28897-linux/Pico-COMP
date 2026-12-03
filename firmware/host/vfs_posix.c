@@ -161,3 +161,11 @@ long long vfs_free(const char *volume)
         return -1;
     return (long long)s.f_bavail * (long long)s.f_frsize;
 }
+
+int vfs_truncate(const char *path, long size)
+{
+    char p[1024];
+    if (!map(path, p, sizeof p))
+        return -1;
+    return truncate(p, size);
+}

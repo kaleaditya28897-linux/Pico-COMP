@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #include <stdarg.h>
 #include <stdio.h>
+#include <termios.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -152,10 +154,85 @@ int sys_print(prn_port_t port, const void *data, size_t len)
     return (int)len;
 }
 
-int sys_serial_open(int baud) { (void)baud; serial_open = 1; return 0; }
-int sys_serial_read(void *buf, size_t len) { (void)buf; (void)len; return 0; }
-int sys_serial_write(const void *buf, size_t len) { (void)buf; return serial_open ? (int)len : -1; }
-void sys_serial_close(void) { serial_open = 0; }
+/* serial: a real port (comp_sim --serial /dev/ttyUSB0), or two buffers that tests drive */
+static unsigned char ser_in[65536], ser_out[65536];
+static size_t ser_in_head, ser_in_len, ser_out_len;
+static int ser_fd = -1;
+static char ser_path[256];
+
+void host_serial_device(const char *path) { snprintf(ser_path, sizeof ser_path, "%s", path ? path : ""); }
+
+int sys_serial_open(int baud)
+{
+    serial_open = 1;
+    if (ser_path[0] && ser_fd < 0) {
+        ser_fd = open(ser_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (ser_fd < 0)
+            return -1;
+        struct termios tio;
+        tcgetattr(ser_fd, &tio);
+        cfmakeraw(&tio);
+        speed_t sp = baud >= 115200 ? B115200 : baud >= 57600 ? B57600 : baud >= 38400 ? B38400 : baud >= 19200 ? B19200
+                   : baud >= 9600 ? B9600 : baud >= 4800 ? B4800 : B2400;
+        cfsetispeed(&tio, sp);
+        cfsetospeed(&tio, sp);
+        tcsetattr(ser_fd, TCSANOW, &tio);
+    }
+    return 0;
+}
+
+int sys_serial_read(void *buf, size_t len)
+{
+    if (!serial_open)
+        return -1;
+    if (ser_fd >= 0) {
+        ssize_t n = read(ser_fd, buf, len);
+        return n < 0 ? 0 : (int)n;
+    }
+    size_t n = ser_in_len - ser_in_head < len ? ser_in_len - ser_in_head : len;
+    memcpy(buf, ser_in + ser_in_head, n);
+    ser_in_head += n;
+    if (ser_in_head == ser_in_len)
+        ser_in_head = ser_in_len = 0;
+    return (int)n;
+}
+
+int sys_serial_write(const void *buf, size_t len)
+{
+    if (!serial_open)
+        return -1;
+    if (ser_fd >= 0)
+        return (int)write(ser_fd, buf, len);
+    size_t n = sizeof ser_out - ser_out_len < len ? sizeof ser_out - ser_out_len : len;
+    memcpy(ser_out + ser_out_len, buf, n);
+    ser_out_len += n;
+    return (int)len;
+}
+
+void sys_serial_close(void)
+{
+    serial_open = 0;
+    if (ser_fd >= 0)
+        close(ser_fd);
+    ser_fd = -1;
+}
+
+void host_serial_inject(const void *data, size_t n)
+{
+    if (ser_in_len + n > sizeof ser_in)
+        n = sizeof ser_in - ser_in_len;
+    memcpy(ser_in + ser_in_len, data, n);
+    ser_in_len += n;
+}
+
+size_t host_serial_take(void *buf, size_t n)
+{
+    size_t k = ser_out_len < n ? ser_out_len : n;
+    memcpy(buf, ser_out, k);
+    memmove(ser_out, ser_out + k, ser_out_len - k);
+    ser_out_len -= k;
+    return k;
+}
 
 void sys_log(const char *fmt, ...)
 {

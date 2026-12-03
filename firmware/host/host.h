@@ -20,5 +20,8 @@ scheme_t host_scheme(void);
 const char *host_printed(size_t *len);       /* everything sent to sys_print */
 void host_clear_printed(void);
 int host_beeps(void);
+void host_serial_device(const char *path);  /* comp_sim --serial: use a real port */
+void host_serial_inject(const void *data, size_t n);   /* tests: bytes arriving at the device */
+size_t host_serial_take(void *buf, size_t n);          /* tests: bytes the device sent */
 
 #endif

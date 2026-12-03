@@ -1,6 +1,7 @@
 /* comp_sim: the Pico-COMP firmware in a Linux terminal.
  *
- *   comp_sim [--data DIR] [--rows 25|30]      run interactively (needs a terminal >= 80 x rows)
+ *   comp_sim [--data DIR] [--rows 25|30] [--serial /dev/ttyUSB0]
+ *                                             run interactively (needs a terminal >= 80 x rows)
  *   comp_sim --sticker                        print the hotkey sticker (Markdown)
  *
  * Keys: the Fn layer is Shift+F1..F12 (Fn+F-keys) and Esc Esc (Fn+Esc); PgUp/PgDn/Home/End/Ins/Del are
@@ -279,13 +280,15 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--data") && i + 1 < argc)
             data = argv[++i];
+        else if (!strcmp(argv[i], "--serial") && i + 1 < argc)
+            host_serial_device(argv[++i]);
         else if (!strcmp(argv[i], "--rows") && i + 1 < argc)
             rows = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--sticker")) {
             print_sticker();
             return 0;
         } else {
-            fprintf(stderr, "usage: comp_sim [--data DIR] [--rows 25|30] | --sticker\n");
+            fprintf(stderr, "usage: comp_sim [--data DIR] [--rows 25|30] [--serial DEV] | --sticker\n");
             return 2;
         }
     }

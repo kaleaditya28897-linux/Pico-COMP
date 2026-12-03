@@ -27,6 +27,7 @@ int vf_write(vfile_t *f, const void *buf, size_t n);    /* bytes written or -1 *
 int vf_seek(vfile_t *f, long off);                      /* from the start */
 long vf_tell(vfile_t *f);
 long vf_size(vfile_t *f);
+int vfs_truncate(const char *path, long size);           /* 0 on success */
 int vf_close(vfile_t *f);                               /* 0 ok, -1 error (data may be lost) */
 
 /* directory listing: calls fn for each entry (not "." / ".."); returns entries seen or -1 */
