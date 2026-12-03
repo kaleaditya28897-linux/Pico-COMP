@@ -251,3 +251,82 @@ void sys_log(const char *fmt, ...)
     fputc('\n', log);
     fflush(log);
 }
+
+/* ---- expansion header: a fake BME280 at 0x76 (the datasheet's worked example) and SHT31 at 0x44 ---- */
+static int exp_level[4] = {1, 1, 1, 1};
+static uint32_t exp_counts[4];
+static bool sensors_present = true;
+static uint8_t bme_reg;
+
+void host_set_input(int pin, int level, uint32_t count)
+{
+    if (pin >= 0 && pin < 4) {
+        exp_level[pin] = level;
+        exp_counts[pin] = count;
+    }
+}
+
+void host_sensors(bool present) { sensors_present = present; }
+
+static uint8_t crc8_sht(const uint8_t *p, int n)
+{
+    uint8_t crc = 0xFF;
+    for (int i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (int b = 0; b < 8; b++)
+            crc = crc & 0x80 ? (uint8_t)((crc << 1) ^ 0x31) : (uint8_t)(crc << 1);
+    }
+    return crc;
+}
+
+int sys_exp_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn)
+{
+    if (!sensors_present)
+        return -1;
+    if (addr == 0x76) {
+        static uint8_t regs[256];
+        static bool init;
+        if (!init) {
+            init = true;
+            regs[0xD0] = 0x60;
+            /* BME280 datasheet example calibration (T1..T3, P1..P9) */
+            const int cal[] = {27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000};
+            for (int i = 0; i < 12; i++) {
+                regs[0x88 + 2 * i] = (uint8_t)(cal[i] & 0xFF);
+                regs[0x89 + 2 * i] = (uint8_t)((cal[i] >> 8) & 0xFF);
+            }
+            regs[0xA1] = 75;                                   /* H1 */
+            regs[0xE1] = 362 & 0xFF; regs[0xE2] = 362 >> 8;    /* H2 */
+            regs[0xE3] = 0;                                    /* H3 */
+            regs[0xE4] = 313 >> 4; regs[0xE5] = (313 & 0xF) | (50 & 0xF) << 4; regs[0xE6] = 50 >> 4;   /* H4, H5 */
+            regs[0xE7] = 30;                                   /* H6 */
+            /* raw readings: adc_P = 415148, adc_T = 519888 (example), adc_H = 30000 */
+            uint32_t P = 415148, T = 519888, H = 30000;
+            regs[0xF7] = (uint8_t)(P >> 12); regs[0xF8] = (uint8_t)(P >> 4); regs[0xF9] = (uint8_t)(P << 4);
+            regs[0xFA] = (uint8_t)(T >> 12); regs[0xFB] = (uint8_t)(T >> 4); regs[0xFC] = (uint8_t)(T << 4);
+            regs[0xFD] = (uint8_t)(H >> 8); regs[0xFE] = (uint8_t)H;
+        }
+        if (wn >= 1)
+            bme_reg = w[0];
+        if (wn == 2)
+            regs[w[0]] = w[1];
+        for (size_t i = 0; i < rn; i++)
+            r[i] = regs[(uint8_t)(bme_reg + i)];
+        return 0;
+    }
+    if (addr == 0x44) {
+        if (rn == 3) {                                         /* status */
+            r[0] = r[1] = 0;
+            r[2] = crc8_sht(r, 2);
+        } else if (rn == 6) {                                  /* 21.50 C, 45.00 %RH */
+            uint16_t t = 24903, h = 29491;
+            r[0] = (uint8_t)(t >> 8); r[1] = (uint8_t)t; r[2] = crc8_sht(r, 2);
+            r[3] = (uint8_t)(h >> 8); r[4] = (uint8_t)h; r[5] = crc8_sht(r + 3, 2);
+        }
+        return 0;
+    }
+    return -1;
+}
+
+int sys_exp_input(int pin) { return pin >= 0 && pin < 4 ? exp_level[pin] : 1; }
+uint32_t sys_exp_count(int pin) { return pin >= 0 && pin < 4 ? exp_counts[pin] : 0; }

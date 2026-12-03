@@ -4,6 +4,8 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <stddef.h>
 
 #include "comp/sys.h"
 
@@ -23,5 +25,7 @@ int host_beeps(void);
 void host_serial_device(const char *path);  /* comp_sim --serial: use a real port */
 void host_serial_inject(const void *data, size_t n);   /* tests: bytes arriving at the device */
 size_t host_serial_take(void *buf, size_t n);          /* tests: bytes the device sent */
+void host_set_input(int pin, int level, uint32_t count);   /* expansion inputs 0-3 */
+void host_sensors(bool present);                       /* fake BME280 (0x76) and SHT31 (0x44) */
 
 #endif

@@ -49,6 +49,11 @@ int sys_serial_read(void *buf, size_t len);
 int sys_serial_write(const void *buf, size_t len);
 void sys_serial_close(void);
 
+/* expansion header J13 (3.3 V): GPIO0-3 as inputs, I2C0 on GPIO8/9 */
+int sys_exp_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn);   /* 0 ok, -1 no answer */
+int sys_exp_input(int pin);              /* level of input 0-3 (pulled up) */
+uint32_t sys_exp_count(int pin);         /* falling edges on input 0-3 since start (pulse counting) */
+
 /* system log (USB serial on the device, stderr on the host) */
 void sys_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
