@@ -7,6 +7,7 @@
 
 #include "comp/app.h"
 #include "comp/keys.h"
+#include "comp/mem.h"
 #include "comp/services.h"
 #include "comp/tedit.h"
 #include "comp/term.h"
@@ -18,23 +19,32 @@
 #define NOTES_MAX 300
 
 typedef struct {
-    char name[64];
-    char path[VFS_PATH_MAX];
+    char name[48];
+    bool journal;          /* in notes/journal */
     time_t mtime;
-    char preview[80];
+    char preview[64];
 } note_t;
 
-static note_t notes[NOTES_MAX];
+typedef struct {           /* in the app arena while Notes is in front */
+    note_t notes[NOTES_MAX];
+    int shown[NOTES_MAX];
+    tedit_t te;
+    char mem[NOTE_MAX];
+} nstate_t;
+static nstate_t *N;
+#define notes (N->notes)
+#define shown (N->shown)
+#define te (N->te)
 static int nnotes;
-static int shown[NOTES_MAX];
 static int nshown;
 static ui_list_t list;
 static char search[64];
 static bool editing;
-static char mem[NOTE_MAX];
-static tedit_t te;
 static char path[VFS_PATH_MAX];
 static bool outline;
+static size_t saved_cur;
+
+static void note_path(const note_t *n, char *out, size_t size);
 
 static const char *dir(void) { return vfs_app_dir("notes"); }
 
@@ -54,14 +64,25 @@ static void preview_of(const char *p, char *out, size_t n)
 
 static void add_note(const vfs_entry_t *e, void *ctx)
 {
-    const char *base = ctx;
-    if (nnotes >= NOTES_MAX || e->dir || str_ends(e->name, ".new"))
+    if (nnotes >= NOTES_MAX || e->dir || str_ends(e->name, ".new") || strlen(e->name) >= sizeof notes[0].name)
         return;
     note_t *n = &notes[nnotes++];
     str_copy(n->name, e->name, sizeof n->name);
-    vfs_join(n->path, sizeof n->path, base, e->name);
+    n->journal = ctx != NULL;
     n->mtime = e->mtime;
-    preview_of(n->path, n->preview, sizeof n->preview);
+    char p[VFS_PATH_MAX];
+    note_path(n, p, sizeof p);
+    preview_of(p, n->preview, sizeof n->preview);
+}
+
+static void note_path(const note_t *n, char *out, size_t size)
+{
+    char d[VFS_PATH_MAX];
+    if (n->journal)
+        vfs_join(d, sizeof d, dir(), "journal");
+    else
+        str_copy(d, dir(), sizeof d);
+    vfs_join(out, size, d, n->name);
 }
 
 static int by_time(const void *a, const void *b)
@@ -75,23 +96,18 @@ static bool matches(const note_t *n)
 {
     if (!search[0] || str_istr(n->name, search))
         return true;
-    static char buf[NOTE_MAX];
-    long len = vfs_read_all(n->path, buf, sizeof buf - 1);
-    if (len < 0)
-        return false;
-    buf[len] = 0;
-    return str_istr(buf, search) != NULL;
+    char p[VFS_PATH_MAX];
+    note_path(n, p, sizeof p);
+    return vfs_file_contains(p, search);
 }
 
 static void reload(void)
 {
     nnotes = 0;
     char j[VFS_PATH_MAX];
-    vfs_list(dir(), add_note, (void *)dir());
+    vfs_list(dir(), add_note, NULL);
     vfs_join(j, sizeof j, dir(), "journal");
-    static char jdir[VFS_PATH_MAX];
-    str_copy(jdir, j, sizeof jdir);
-    vfs_list(jdir, add_note, jdir);
+    vfs_list(j, add_note, (void *)1);
     nshown = 0;
     for (int i = 0; i < nnotes; i++)
         if (matches(&notes[i]))
@@ -104,10 +120,11 @@ static void reload(void)
 
 static void open_note(const char *p)
 {
-    static char buf[NOTE_MAX];
-    long n = vfs_read_all(p, buf, sizeof buf - 1);
-    te_init(&te, mem, sizeof mem);
-    te_set_text(&te, buf, n > 0 ? (size_t)n : 0);
+    te_init(&te, N->mem, NOTE_MAX);
+    if (te_load(&te, p) >= NOTE_MAX - 1) {
+        te.readonly = true;
+        app_status("Note too large: opened read-only");
+    }
     te_goto(&te, te_len(&te));
     str_copy(path, p, sizeof path);
     outline = str_ends(p, ".otl");
@@ -197,8 +214,11 @@ static void search_cb(const char *s, void *ctx)
 static void delete_cb(bool yes, void *ctx)
 {
     (void)ctx;
-    if (yes && list.sel >= 0 && list.sel < nshown)
-        vfs_remove(notes[shown[list.sel]].path);
+    if (yes && list.sel >= 0 && list.sel < nshown) {
+        char p[VFS_PATH_MAX];
+        note_path(&notes[shown[list.sel]], p, sizeof p);
+        vfs_remove(p);
+    }
     reload();
 }
 
@@ -347,8 +367,11 @@ static void notes_key(int key)
     case 'j': case 'J': journal_today(); break;
     case 'f': case 'F': case KEY_CTRL_('f'): ui_prompt("Search all notes for", search, search_cb, NULL); break;
     case KEY_ENTER:
-        if (list.sel >= 0 && list.sel < nshown)
-            open_note(notes[shown[list.sel]].path);
+        if (list.sel >= 0 && list.sel < nshown) {
+            char p[VFS_PATH_MAX];
+            note_path(&notes[shown[list.sel]], p, sizeof p);
+            open_note(p);
+        }
         break;
     case KEY_DELETE:
         if (list.sel >= 0 && list.sel < nshown)
@@ -359,13 +382,18 @@ static void notes_key(int key)
 
 static void notes_enter(const char *arg)
 {
+    N = app_mem(sizeof *N);
+    reload();
     if (arg && *arg)
         open_note(arg);
-    else if (!editing)
-        reload();
+    else if (editing) {                      /* back into the note we left */
+        open_note(path);
+        if (saved_cur <= te_len(&te))
+            te_goto(&te, saved_cur);
+    }
 }
 
-static void notes_leave(void)
+static void notes_save(void)
 {
     if (editing && te.modified) {
         if (vfs_write_all(path, te_text(&te), te_len(&te)) == 0)
@@ -373,7 +401,14 @@ static void notes_leave(void)
     }
 }
 
+static void notes_leave(void)
+{
+    notes_save();
+    if (editing)
+        saved_cur = te.cur;
+}
+
 const app_t app_notes = {
     .id = "notes", .title = "Notes", .blurb = "Quick notes, search, journal and outlines",
-    .enter = notes_enter, .leave = notes_leave, .key = notes_key, .draw = notes_draw, .save = notes_leave,
+    .enter = notes_enter, .leave = notes_leave, .key = notes_key, .draw = notes_draw, .save = notes_save,
 };

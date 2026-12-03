@@ -48,4 +48,11 @@ const char *vfs_basename(const char *path);
 void vfs_join(char *out, size_t n, const char *dir, const char *name);
 const char *vfs_app_dir(const char *app);               /* HOME "/<app>", created on first use */
 
+bool vfs_file_contains(const char *path, const char *needle);   /* case-insensitive, streamed */
+
+/* streamed atomic save: f = vfs_create(path); vf_printf(f, ...); vfs_commit(f, path, ok) renames path.new
+ * over path (ok == false discards it). Returns 0 on success. */
+vfile_t *vfs_create(const char *path);
+int vfs_commit(vfile_t *f, const char *path, bool ok);
+
 #endif

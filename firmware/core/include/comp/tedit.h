@@ -43,6 +43,8 @@ typedef struct {
 
 void te_init(tedit_t *t, char *mem, size_t cap);
 void te_set_text(tedit_t *t, const char *text, size_t len);   /* resets undo, cursor at start */
+long te_load(tedit_t *t, const char *path);   /* reads a file into the buffer: length, or -1; a file
+                                                 of cap - 1 bytes or more was cut short */
 size_t te_len(const tedit_t *t);
 char te_at(const tedit_t *t, size_t i);
 size_t te_copy(const tedit_t *t, size_t start, size_t n, char *out);  /* returns bytes copied */

@@ -22,6 +22,39 @@ long vfs_read_all(const char *path, void *buf, size_t max)
     return (long)got;
 }
 
+/* streamed atomic save: write to path.new, then vfs_commit() renames it over path */
+vfile_t *vfs_create(const char *path)
+{
+    char tmp[VFS_PATH_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    vfile_t *f = vf_open(tmp, "w");
+    if (!f) {
+        char dir[VFS_PATH_MAX];
+        str_copy(dir, path, sizeof dir);
+        char *slash = strrchr(dir, '/');
+        if (slash && slash != dir) {
+            *slash = 0;
+            vfs_mkdirs(dir);
+            f = vf_open(tmp, "w");
+        }
+    }
+    return f;
+}
+
+int vfs_commit(vfile_t *f, const char *path, bool ok)
+{
+    char tmp[VFS_PATH_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    if (vf_close(f) != 0)
+        ok = false;
+    if (!ok) {
+        vfs_remove(tmp);
+        return -1;
+    }
+    vfs_remove(path);
+    return vfs_rename(tmp, path);
+}
+
 int vfs_write_all(const char *path, const void *buf, size_t n)
 {
     char tmp[VFS_PATH_MAX + 8];
@@ -114,4 +147,38 @@ const char *vfs_app_dir(const char *app)
     snprintf(path, sizeof path, HOME "/%s", app);
     vfs_mkdirs(path);
     return path;
+}
+
+/* case-insensitive search of a whole file in small chunks (no file-sized buffer) */
+bool vfs_file_contains(const char *path, const char *needle)
+{
+    size_t nl = strlen(needle);
+    if (!nl)
+        return true;
+    if (nl > 120)
+        return false;
+    vfile_t *f = vf_open(path, "r");
+    if (!f)
+        return false;
+    char buf[640];
+    size_t keep = 0;
+    bool found = false;
+    for (;;) {
+        int n = vf_read(f, buf + keep, sizeof buf - 1 - keep);
+        if (n <= 0)
+            break;
+        size_t len = keep + (size_t)n;
+        buf[len] = 0;
+        for (size_t i = 0; i < len; i++)
+            if (!buf[i])
+                buf[i] = ' ';                /* binary bytes must not end the search early */
+        if (str_istr(buf, needle)) {
+            found = true;
+            break;
+        }
+        keep = nl - 1 < len ? nl - 1 : len;  /* a match may straddle two chunks */
+        memmove(buf, buf + len - keep, keep);
+    }
+    vf_close(f);
+    return found;
 }

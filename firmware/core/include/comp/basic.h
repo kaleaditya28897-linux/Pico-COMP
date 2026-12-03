@@ -11,7 +11,7 @@ typedef struct {
     int (*inkey)(void);                  /* a pending key or 0 (INKEY$) */
 } basic_io_t;
 
-void basic_init(const basic_io_t *io);
+void basic_init(const basic_io_t *io);   /* takes ~110 KB of the app arena: call it in enter() */
 /* one line typed by the user: a numbered line is stored, anything else runs at once */
 void basic_enter(const char *line);
 bool basic_running(void);

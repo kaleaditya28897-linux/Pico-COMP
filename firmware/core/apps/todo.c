@@ -9,6 +9,7 @@
 
 #include "comp/app.h"
 #include "comp/keys.h"
+#include "comp/mem.h"
 #include "comp/services.h"
 #include "comp/term.h"
 #include "comp/todo.h"
@@ -18,9 +19,9 @@
 
 #define TODO_FILE HOME "/todo.txt"
 
-static todo_t items[TODO_MAX];
+static todo_t *items;              /* in the app arena: TODO_MAX */
 static int nitems;
-static int order[TODO_MAX];
+static int *order;
 static int nshown;
 static ui_list_t list;
 static bool hide_done;
@@ -101,14 +102,14 @@ static void save(void)
 {
     if (!dirty)
         return;
-    static char buf[TODO_MAX * 320];
-    size_t n = 0;
-    for (int i = 0; i < nitems; i++) {
+    vfile_t *f = vfs_create(TODO_FILE);
+    bool ok = f != NULL;
+    for (int i = 0; ok && i < nitems; i++) {
         char line[320];
         todo_format(&items[i], line, sizeof line);
-        n += (size_t)snprintf(buf + n, sizeof buf - n, "%s\n", line);
+        ok = vf_printf(f, "%s\n", line) >= 0;
     }
-    if (vfs_write_all(TODO_FILE, buf, n) == 0)
+    if (f && vfs_commit(f, TODO_FILE, ok) == 0)
         dirty = false;
     else
         ui_message("Could not save the to-do list.");
@@ -338,13 +339,13 @@ static void todo_key(int key)
         rebuild();
         return;
     case KEY_CTRL_('p'): {
-        static char buf[TODO_MAX * 120];
-        size_t n = 0;
-        for (int i = 0; i < nshown; i++) {
+        size_t cap, n = 0;
+        char *buf = scratch(&cap);
+        for (int i = 0; i < nshown && n + TERM_COLS + 2 < cap; i++) {
             char line[TERM_COLS + 1];
             uint8_t a = A_NORMAL;
             item(i, line, sizeof line, &a, NULL);
-            n += (size_t)snprintf(buf + n, sizeof buf - n, "%s\n", line);
+            n += (size_t)snprintf(buf + n, cap - n, "%s\n", line);
         }
         app_status(print_text("todo", buf, n) >= 0 ? "Printed" : "Printer not ready");
         return;
@@ -355,6 +356,8 @@ static void todo_key(int key)
 static void todo_enter(const char *arg)
 {
     (void)arg;
+    items = app_mem(sizeof *items * TODO_MAX);
+    order = app_mem(sizeof *order * TODO_MAX);
     load();
     rebuild();
 }

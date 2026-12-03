@@ -1,6 +1,7 @@
 /* Expression engine, BASIC interpreter and the Calc app. */
 #include "comp/basic.h"
 #include "comp/expr.h"
+#include "comp/mem.h"
 #include "comp/vfs.h"
 #include "test.h"
 
@@ -13,6 +14,7 @@ static const basic_io_t cap = {cap_out, cap_cls, no_key};
 static const char *run_prog(const char *const *lines)
 {
     outbuf[0] = 0;
+    app_mem_reset();                         /* as the app switcher does */
     basic_init(&cap);
     for (int i = 0; lines[i]; i++)
         basic_enter(lines[i]);
@@ -110,6 +112,7 @@ TEST(basic_break_and_save_load)
 {
     const char *p[] = {"10 I = I + 1", "20 GOTO 10", "RUN", NULL};
     outbuf[0] = 0;
+    app_mem_reset();                         /* as the app switcher does */
     basic_init(&cap);
     for (int i = 0; p[i]; i++)
         basic_enter(p[i]);

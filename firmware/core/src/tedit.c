@@ -9,7 +9,9 @@
 
 #include "comp/keys.h"
 #include "comp/services.h"
+#include "comp/mem.h"
 #include "comp/tedit.h"
+#include "comp/vfs.h"
 #include "comp/term.h"
 
 #define TAB 4
@@ -71,7 +73,8 @@ void te_set_text(tedit_t *t, const char *text, size_t len)
 {
     if (len > t->cap - 1)
         len = t->cap - 1;
-    memcpy(t->buf, text, len);
+    if (text != t->buf)
+        memmove(t->buf, text, len);
     t->gap = len;
     t->gap_end = t->cap;
     t->cur = t->anchor = t->top = 0;
@@ -80,6 +83,15 @@ void te_set_text(tedit_t *t, const char *text, size_t len)
     t->nops = t->op_head = 0;
     t->utext_head = 0;
     t->hscroll = 0;
+}
+
+long te_load(tedit_t *t, const char *path)
+{
+    long n = vfs_read_all(path, t->buf, t->cap - 1);
+    if (n < 0)
+        return -1;
+    te_set_text(t, t->buf, (size_t)n);        /* already in place: the copy is a no-op move */
+    return n;
 }
 
 /* ---------------- undo ---------------- */
@@ -544,8 +556,9 @@ bool te_key(tedit_t *t, int key)
             return true;
         size_t a, b;
         te_selection(t, &a, &b);
-        static char tmp[16 * 1024];
-        size_t n = te_copy(t, a, b - a < sizeof tmp ? b - a : sizeof tmp, tmp);
+        size_t cap;
+        char *tmp = scratch(&cap);
+        size_t n = te_copy(t, a, b - a < cap ? b - a : cap, tmp);
         clip_set(tmp, n);
         if (key == KEY_CTRL_('x') && !t->readonly) {
             t->group++;

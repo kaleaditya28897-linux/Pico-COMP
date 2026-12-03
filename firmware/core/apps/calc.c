@@ -8,6 +8,7 @@
 #include "comp/app.h"
 #include "comp/basic.h"
 #include "comp/keys.h"
+#include "comp/mem.h"
 #include "comp/services.h"
 #include "comp/term.h"
 #include "comp/ui.h"
@@ -18,15 +19,14 @@
 #define HIST 32
 #define SLICE 2000              /* statements per tick */
 
-static char sb[SB_LINES][TERM_COLS + 1];
+static char (*sb)[TERM_COLS + 1];        /* in the app arena: SB_LINES */
 static int sb_head, sb_count;   /* ring of finished lines */
 static char partial[TERM_COLS + 1];
 static int plen;
 static ui_input_t in;
-static char hist[HIST][256];
+static char (*hist)[256];                /* in the app arena: HIST */
 static int nhist, hpos;
 static int keyq[16], kq_head, kq_tail;
-static bool inited;
 static int scroll;              /* lines scrolled back */
 
 static void push_line(void)
@@ -165,10 +165,10 @@ static void calc_key(int key)
     case KEY_PGDN: scroll = MAX(0, scroll - (term_app_rows() - 2)); break;
     case KEY_CTRL_('l'): con_cls(); break;
     case KEY_CTRL_('p'): {
-        static char buf[SB_LINES * (TERM_COLS + 1)];
-        size_t n = 0;
-        for (int i = 0; i < sb_count; i++)
-            n += (size_t)snprintf(buf + n, sizeof buf - n, "%s\n", sb[(sb_head + i) % SB_LINES]);
+        size_t cap, n = 0;
+        char *buf = scratch(&cap);
+        for (int i = 0; i < sb_count && n + TERM_COLS + 2 < cap; i++)
+            n += (size_t)snprintf(buf + n, cap - n, "%s\n", sb[(sb_head + i) % SB_LINES]);
         app_status(print_text("calc", buf, n) >= 0 ? "Printed" : "Printer not ready");
         break;
     }
@@ -205,29 +205,40 @@ static void calc_tick(void) { step(); }
 
 static void calc_enter(const char *arg)
 {
-    if (!inited) {
-        basic_init(&io);
-        con_out("Pico COMP BASIC. Type an expression or a program; F1 for help.\n");
-        inited = true;
-    }
-    if (arg && *arg) {
-        if (basic_load(arg)) {
+    sb = app_mem(sizeof *sb * SB_LINES);
+    hist = app_mem(sizeof *hist * HIST);
+    sb_head = sb_count = plen = nhist = hpos = scroll = 0;
+    partial[0] = 0;
+    kq_head = kq_tail = 0;
+    input_set(&in, "");
+    basic_init(&io);
+    con_out("Pico COMP BASIC. Type an expression or a program; F1 for help.\n");
+    char p[VFS_PATH_MAX];
+    vfs_join(p, sizeof p, vfs_app_dir("basic"), "autosave.bas");
+    if (arg && *arg)
+        str_copy(p, arg, sizeof p);
+    vfs_entry_t e;
+    if (vfs_stat(p, &e) == 0) {
+        if (basic_load(p) && basic_line_count()) {
             char b[96];
-            snprintf(b, sizeof b, "Loaded %s (%d lines). Type RUN.\n", vfs_basename(arg), basic_line_count());
+            snprintf(b, sizeof b, "%s (%d lines) is loaded. Type RUN.\n", vfs_basename(p), basic_line_count());
             con_out(b);
-        } else
-            con_out("?File not found\n");
-    }
+        }
+    } else if (arg && *arg)
+        con_out("?File not found\n");
 }
 
 static void calc_leave(void)
 {
     /* keep the program in memory; the work file survives a power-off */
-    if (basic_line_count()) {
-        char p[VFS_PATH_MAX];
-        vfs_join(p, sizeof p, vfs_app_dir("basic"), "autosave.bas");
+    char p[VFS_PATH_MAX];
+    vfs_join(p, sizeof p, vfs_app_dir("basic"), "autosave.bas");
+    if (basic_line_count())
         basic_save(p);
-    }
+    else
+        vfs_remove(p);
+    if (basic_running())
+        basic_break();
     term_cursor(-1, -1);
 }
 

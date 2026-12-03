@@ -163,3 +163,26 @@ TEST(settings_wifi_join)
     CHECK_EQ_STR(cfg_get("wifi_ssid", ""), "HomeNet");
     CHECK(screen_has("127.0.0.1"));
 }
+
+TEST(switching_apps_keeps_work)
+{
+    key(KEY_FN | KEY_F2);
+    keys("first line\nsecond");
+    key(KEY_FN | KEY_F8);                        /* Calc takes the arena */
+    keys("10 PRINT 1\n");
+    key(KEY_FN | KEY_F2);                        /* Write reloads its document, cursor where it was */
+    CHECK(screen_has("first line"));
+    keys(" more");
+    CHECK(screen_has("second more"));
+    key(KEY_FN | KEY_F8);
+    CHECK(screen_has("autosave.bas (1 lines) is loaded"));
+    app_open("notes", NULL);
+    key('n');
+    keys("memo\nhello");
+    key(KEY_FN | KEY_F4);
+    key(KEY_FN | KEY_ESC);
+    app_open("notes", NULL);
+    run(2);
+    keys(" world");
+    CHECK(screen_has("hello world"));
+}

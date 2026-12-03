@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "comp/app.h"
+#include "comp/mem.h"
 #include "comp/hotkeys.h"
 #include "comp/keys.h"
 #include "comp/net.h"
@@ -67,6 +68,10 @@ static void switch_to(const app_t *a, const char *arg, bool remember)
             history[nhistory++] = front;
         }
     }
+    if (front != a) {
+        ui_dialog_reset();               /* their callbacks belong to the old app */
+        app_mem_reset();
+    }
     front = a;
     footer[0] = 0;
     term_cursor(-1, -1);
@@ -85,11 +90,11 @@ void app_back(void)
     switch_to(prev, NULL, false);
 }
 
+/* only the app in front holds unsaved work: the others saved it in leave() */
 void app_save_all(void)
 {
-    for (int i = 0; i < app_count; i++)
-        if (app_list[i]->save)
-            app_list[i]->save();
+    if (front && front->save)
+        front->save();
     cfg_save();
 }
 

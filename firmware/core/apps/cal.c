@@ -10,6 +10,7 @@
 
 #include "comp/app.h"
 #include "comp/keys.h"
+#include "comp/mem.h"
 #include "comp/services.h"
 #include "comp/sys.h"
 #include "comp/term.h"
@@ -32,17 +33,39 @@ typedef struct {
     char text[120];
 } event_t;
 
-static event_t ev[EV_MAX];
+static event_t *ev;              /* in the app arena while Calendar is in front: EV_MAX */
 static int nev;
-static bool loaded, dirty;
+static bool dirty;
 static int sy, sm, sd;     /* selected day */
 static bool day_view;
 static ui_list_t dlist;
-static int day_idx[EV_MAX + TODO_MAX];
-static int nday;           /* entries in the day agenda: >= 0 event index, < 0 = -(todo index + 1) */
-static todo_t todos[TODO_MAX];
+static int *day_idx;       /* EV_MAX + TODO_MAX entries: >= 0 event index, < 0 = -(todo index + 1) */
+static int nday;
+static todo_t *todos;      /* TODO_MAX */
 static int ntodos;
-static char fired[EV_MAX][11];   /* date an alarm last fired, per event */
+
+/* alarms are checked in the background, so they have their own small table */
+#define ALARMS_MAX 48
+static event_t alarms[ALARMS_MAX];
+static char fired[ALARMS_MAX][11];   /* date each alarm last fired */
+static int nalarms;
+static bool alarms_loaded;
+
+static bool parse_event(char *line, event_t *e)
+{
+    char *fl[5];
+    if (str_split(line, '|', fl, 5) < 5 || !parse_date(fl[0], &e->y, &e->m, &e->d))
+        return false;
+    if (!parse_time(fl[1], &e->hh, &e->mm))
+        e->hh = e->mm = -1;
+    e->rep = R_NONE;
+    for (int r = 0; r < 5; r++)
+        if (!strcmp(fl[2], repeat_names[r]))
+            e->rep = (repeat_t)r;
+    e->alarm = *fl[3] ? atoi(fl[3]) : -1;
+    str_copy(e->text, fl[4], sizeof e->text);
+    return true;
+}
 
 static void load(void)
 {
@@ -50,47 +73,60 @@ static void load(void)
     vfile_t *f = vf_open(CAL_FILE, "r");
     if (f) {
         char line[200];
-        while (nev < EV_MAX && vf_gets(f, line, sizeof line) >= 0) {
-            char *fl[5];
-            if (str_split(line, '|', fl, 5) < 5)
-                continue;
-            event_t *e = &ev[nev];
-            if (!parse_date(fl[0], &e->y, &e->m, &e->d))
-                continue;
-            if (!parse_time(fl[1], &e->hh, &e->mm))
-                e->hh = e->mm = -1;
-            e->rep = R_NONE;
-            for (int r = 0; r < 5; r++)
-                if (!strcmp(fl[2], repeat_names[r]))
-                    e->rep = (repeat_t)r;
-            e->alarm = *fl[3] ? atoi(fl[3]) : -1;
-            str_copy(e->text, fl[4], sizeof e->text);
-            nev++;
-        }
+        while (nev < EV_MAX && vf_gets(f, line, sizeof line) >= 0)
+            if (parse_event(line, &ev[nev]))
+                nev++;
         vf_close(f);
     }
-    loaded = true;
     dirty = false;
+}
+
+static void alarms_rebuild(void)
+{
+    static event_t old[ALARMS_MAX];
+    static char old_fired[ALARMS_MAX][11];
+    int nold = nalarms;
+    memcpy(old, alarms, sizeof alarms);
+    memcpy(old_fired, fired, sizeof fired);
+    nalarms = 0;
+    memset(fired, 0, sizeof fired);
+    vfile_t *f = vf_open(CAL_FILE, "r");
+    if (f) {
+        char line[200];
+        event_t e;
+        while (nalarms < ALARMS_MAX && vf_gets(f, line, sizeof line) >= 0)
+            if (parse_event(line, &e) && e.alarm >= 0 && e.hh >= 0) {
+                /* an alarm that already rang today must not ring again after an edit elsewhere */
+                for (int i = 0; i < nold; i++)
+                    if (old[i].hh == e.hh && old[i].mm == e.mm && !strcmp(old[i].text, e.text))
+                        str_copy(fired[nalarms], old_fired[i], sizeof fired[0]);
+                alarms[nalarms++] = e;
+            }
+        vf_close(f);
+    }
+    alarms_loaded = true;
 }
 
 static void save(void)
 {
     if (!dirty)
         return;
-    static char buf[EV_MAX * 200];
-    size_t n = 0;
-    for (int i = 0; i < nev; i++) {
+    vfile_t *f = vfs_create(CAL_FILE);
+    bool ok = f != NULL;
+    for (int i = 0; ok && i < nev; i++) {
         event_t *e = &ev[i];
         char t[8] = "", a[8] = "";
         if (e->hh >= 0)
             snprintf(t, sizeof t, "%02d:%02d", e->hh, e->mm);
         if (e->alarm >= 0)
             snprintf(a, sizeof a, "%d", e->alarm);
-        n += (size_t)snprintf(buf + n, sizeof buf - n, "%04d-%02d-%02d|%s|%s|%s|%s\n", e->y, e->m, e->d, t,
-                              repeat_names[e->rep], a, e->text);
+        ok = vf_printf(f, "%04d-%02d-%02d|%s|%s|%s|%s\n", e->y, e->m, e->d, t, repeat_names[e->rep], a, e->text) >= 0;
     }
-    if (vfs_write_all(CAL_FILE, buf, n) == 0)
+    if (f && vfs_commit(f, CAL_FILE, ok) == 0)
         dirty = false;
+    else
+        ui_message("Could not save the calendar.");
+    alarms_rebuild();
 }
 
 static bool on_day(const event_t *e, int y, int m, int d)
@@ -376,6 +412,9 @@ static void cal_key(int key)
 static void cal_enter(const char *arg)
 {
     (void)arg;
+    ev = app_mem(sizeof *ev * EV_MAX);
+    todos = app_mem(sizeof *todos * TODO_MAX);
+    day_idx = app_mem(sizeof *day_idx * (EV_MAX + TODO_MAX));
     load();
     ntodos = todo_load_all(todos, TODO_MAX);
     if (!sy)
@@ -391,8 +430,8 @@ static void cal_tick(void)
     if (sys_ms() - last < 1000)
         return;
     last = sys_ms();
-    if (!loaded)
-        load();
+    if (!alarms_loaded)
+        alarms_rebuild();
     time_t now = local_now();
     if (now < 86400)
         return;
@@ -400,9 +439,9 @@ static void cal_tick(void)
     date_split(now, &y, &m, &d, &h, &mi, NULL, NULL);
     char today[11];
     snprintf(today, sizeof today, "%04d-%02d-%02d", y, m, d);
-    for (int i = 0; i < nev; i++) {
-        event_t *e = &ev[i];
-        if (e->alarm < 0 || e->hh < 0 || !strcmp(fired[i], today))
+    for (int i = 0; i < nalarms; i++) {
+        event_t *e = &alarms[i];
+        if (!strcmp(fired[i], today))
             continue;
         /* the alarm moment may be on an earlier day than the event (alarm = 1440 = a day before) */
         for (int back = 0; back <= e->alarm / 1440 + 1; back++) {

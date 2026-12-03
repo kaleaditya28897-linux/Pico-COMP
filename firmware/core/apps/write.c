@@ -4,6 +4,7 @@
 
 #include "comp/app.h"
 #include "comp/keys.h"
+#include "comp/mem.h"
 #include "comp/services.h"
 #include "comp/tedit.h"
 #include "comp/term.h"
@@ -11,10 +12,15 @@
 #include "comp/util.h"
 #include "comp/vfs.h"
 
-#define WRITE_MAX (192 * 1024)
+#define WRITE_MAX (176 * 1024)
 
-static char mem[WRITE_MAX];
-static tedit_t te;
+typedef struct {
+    tedit_t te;
+    char mem[WRITE_MAX];
+} wstate_t;
+static wstate_t *W;                   /* in the app arena while Write is in front */
+#define te (W->te)
+static size_t saved_cur;              /* cursor, restored when the same document comes back */
 static char path[VFS_PATH_MAX];       /* "" = untitled */
 static char find_text[128];
 static bool loaded;
@@ -23,18 +29,16 @@ static const char *docs(void) { return vfs_app_dir("docs"); }
 
 static bool load(const char *p)
 {
-    static char tmp[WRITE_MAX];
-    long n = vfs_read_all(p, tmp, sizeof tmp - 1);
+    long n = te_load(&te, p);
     if (n < 0) {
         te_set_text(&te, "", 0);
         str_copy(path, p, sizeof path);          /* new file: created on first save */
         loaded = true;
         return true;
     }
-    te_set_text(&te, tmp, (size_t)n);
     str_copy(path, p, sizeof path);
     loaded = true;
-    if (n >= (long)sizeof tmp - 1) {
+    if (n >= (long)WRITE_MAX - 1) {
         te.readonly = true;
         app_status("File too large: opened read-only");
     } else
@@ -169,29 +173,32 @@ static const char *const help_text =
 
 static void write_enter(const char *arg)
 {
-    static bool init;
-    if (!init) {
-        te_init(&te, mem, sizeof mem);
-        init = true;
-    }
+    W = app_mem(sizeof *W);
+    te_init(&te, W->mem, WRITE_MAX);
+    loaded = false;
     if (arg && *arg) {
-        if (strcmp(arg, path)) {
-            autosave();
-            load(arg);
-        }
-    } else if (!loaded) {
+        if (strcmp(arg, path))
+            saved_cur = 0;
+        load(arg);
+    } else if (path[0]) {
+        load(path);                              /* back to the document we left */
+    } else {
         const char *last = cfg_get("write_last", "");
         vfs_entry_t e;
         if (*last && vfs_stat(last, &e) == 0)
             load(last);
         else
             new_doc();
+        saved_cur = 0;
     }
+    if (saved_cur <= te_len(&te))
+        te_goto(&te, saved_cur);
 }
 
 static void write_leave(void)
 {
     autosave();
+    saved_cur = te.cur;
     cfg_save();
 }
 

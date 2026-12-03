@@ -6,16 +6,17 @@
 
 #include "comp/basic.h"
 #include "comp/expr.h"
+#include "comp/mem.h"
 #include "comp/sys.h"
 #include "comp/util.h"
 #include "comp/vfs.h"
 
-#define PROG_POOL (48 * 1024)
-#define MAX_LINES 1500
-#define MAX_VARS 160
+#define PROG_POOL (32 * 1024)
+#define MAX_LINES 1000
+#define MAX_VARS 128
 #define MAX_ARRS 32
-#define NPOOL 4096           /* numeric array elements */
-#define SPOOL 256            /* string array elements */
+#define NPOOL 2048           /* numeric array elements */
+#define SPOOL 128            /* string array elements */
 #define SLEN 64
 #define STACK 24
 
@@ -24,27 +25,37 @@ typedef struct {
     int off;
 } line_t;
 
-static char pool[PROG_POOL];
-static int pool_used;
-static line_t lines[MAX_LINES];
-static int nlines;
-
-static struct {
-    char name[12];
-    value_t v;
-} vars[MAX_VARS];
-static int nvars;
-
-static struct {
+typedef struct {
     char name[12];
     bool str;
     int d1, d2;      /* sizes (DIM A(10) -> 11) */
     int off;
-} arrs[MAX_ARRS];
+} arr_t;
+
+typedef struct {     /* in the app arena (basic_init) */
+    char pool[PROG_POOL];
+    line_t lines[MAX_LINES];
+    struct {
+        char name[12];
+        value_t v;
+    } vars[MAX_VARS];
+    arr_t arrs[MAX_ARRS];
+    double npool[NPOOL];
+    char spool[SPOOL][SLEN];
+} bmem_t;
+static bmem_t *M;
+#define pool (M->pool)
+#define lines (M->lines)
+#define vars (M->vars)
+#define arrs (M->arrs)
+#define npool (M->npool)
+#define spool (M->spool)
+
+static int pool_used;
+static int nlines;
+static int nvars;
 static int narrs;
-static double npool[NPOOL];
 static int nused;
-static char spool[SPOOL][SLEN];
 static int sused;
 
 typedef struct {
@@ -125,17 +136,24 @@ static void error(const char *msg)
 
 /* ---------------- program store ---------------- */
 
+/* squeezes out deleted text in place: lines are moved down in order of their offsets */
 static void compact(void)
 {
-    static char tmp[PROG_POOL];
     int used = 0;
-    for (int i = 0; i < nlines; i++) {
-        size_t n = strlen(pool + lines[i].off) + 1;
-        memcpy(tmp + used, pool + lines[i].off, n);
-        lines[i].off = used;
+    int done = 0;
+    while (done < nlines) {
+        int best = -1;
+        for (int i = 0; i < nlines; i++)
+            if (lines[i].off >= used && (best < 0 || lines[i].off < lines[best].off))
+                best = i;
+        if (best < 0)
+            break;
+        size_t n = strlen(pool + lines[best].off) + 1;
+        memmove(pool + used, pool + lines[best].off, n);
+        lines[best].off = used;
         used += (int)n;
+        done++;
     }
-    memcpy(pool, tmp, (size_t)used);
     pool_used = used;
 }
 
@@ -1258,6 +1276,7 @@ static bool exec_rest_of_line(void)
 void basic_init(const basic_io_t *iop)
 {
     io = *iop;
+    M = app_mem(sizeof *M);
     basic_new();
 }
 
@@ -1358,11 +1377,13 @@ void basic_enter(const char *line)
 
 bool basic_save(const char *path)
 {
-    static char buf[PROG_POOL + MAX_LINES * 8];
-    size_t n = 0;
-    for (int i = 0; i < nlines && n < sizeof buf - 300; i++)
-        n += (size_t)snprintf(buf + n, sizeof buf - n, "%d %s\n", lines[i].num, line_text(i));
-    return vfs_write_all(path, buf, n) == 0;
+    vfile_t *f = vfs_create(path);
+    if (!f)
+        return false;
+    bool ok = true;
+    for (int i = 0; ok && i < nlines; i++)
+        ok = vf_printf(f, "%d %s\n", lines[i].num, line_text(i)) >= 0;
+    return vfs_commit(f, path, ok) == 0;
 }
 
 bool basic_load(const char *path)

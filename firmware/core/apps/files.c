@@ -6,6 +6,7 @@
 
 #include "comp/app.h"
 #include "comp/keys.h"
+#include "comp/mem.h"
 #include "comp/services.h"
 #include "comp/sys.h"
 #include "comp/term.h"
@@ -22,7 +23,9 @@ typedef struct {
     bool dir;
 } fent_t;
 
-static fent_t ents[MAXF];
+#define PRINT_MAX (128 * 1024)
+static fent_t *ents;                 /* in the app arena: MAXF entries */
+static char *pbuf;                   /* in the app arena: a file being printed */
 static int nents;
 static ui_list_t list;
 static char cwd[VFS_PATH_MAX] = HOME;
@@ -119,9 +122,10 @@ static int copy_file(const char *from, const char *to)
         vf_close(a);
         return -1;
     }
-    static char buf[4096];
+    size_t cap;
+    char *buf = scratch(&cap);
     int n, ok = 0;
-    while ((n = vf_read(a, buf, sizeof buf)) > 0)
+    while ((n = vf_read(a, buf, cap)) > 0)
         if (vf_write(b, buf, (size_t)n) != n) {
             ok = -1;
             break;
@@ -291,10 +295,11 @@ static void files_key(int key)
         return;
     case KEY_CTRL_('p'):
         if (file) {
-            static char buf[64 * 1024];
             sel_path(p, sizeof p);
-            long n = vfs_read_all(p, buf, sizeof buf);
-            int pages = n >= 0 ? print_text(p, buf, (size_t)n) : -1;
+            long n = vfs_read_all(p, pbuf, PRINT_MAX);
+            if (n >= PRINT_MAX)
+                app_status("Printing the first 128 KB only");
+            int pages = n >= 0 ? print_text(p, pbuf, (size_t)n) : -1;
             app_status(pages >= 0 ? "Printed" : "Printer not ready");
         }
         return;
@@ -303,6 +308,8 @@ static void files_key(int key)
 
 static void files_enter(const char *arg)
 {
+    ents = app_mem(sizeof *ents * MAXF);
+    pbuf = app_mem(PRINT_MAX);
     if (arg && *arg)
         str_copy(cwd, arg, sizeof cwd);
     if (!vfs_mounted(str_starts(cwd, "/sd") ? "/sd" : "/emmc"))
