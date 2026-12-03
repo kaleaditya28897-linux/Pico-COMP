@@ -63,6 +63,7 @@ target_link_libraries(comp_sim comp_core)
 file(GLOB TEST_SRC CONFIGURE_DEPENDS ${FW}/tests/*.c)
 add_executable(comp_tests ${TEST_SRC})
 target_link_libraries(comp_tests comp_core)
+target_compile_definitions(comp_tests PRIVATE COMP_TESTS_DIR="${FW}/tests")
 
 enable_testing()
 add_test(NAME comp_tests COMMAND comp_tests)

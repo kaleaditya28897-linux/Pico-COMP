@@ -15,4 +15,10 @@ const char *clip_get(size_t *len);
 int print_text(const char *title, const char *text, size_t len);
 const char *print_destination(void);
 
+/* the radio: on while any user needs it, off a minute after the last one lets go (battery) */
+enum { NET_WEB = 1, NET_CHAT = 2, NET_MAIL = 4, NET_FEEDS = 8, NET_SYNC = 16 };
+void net_need(unsigned who, bool on);
+unsigned net_users(void);
+void net_idle_tick(void);               /* main loop, every tick */
+
 #endif

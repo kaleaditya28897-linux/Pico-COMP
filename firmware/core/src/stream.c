@@ -25,7 +25,8 @@ struct stream {
     int sock;
     stream_state_t st;
     tls_mode_t tls;
-    bool tls_capable, handshaking, eof, tls_ready;
+    bool tls_capable, handshaking, eof, tls_ready, wait_wifi;
+    uint32_t wait_since;
     char host[96];
     int port;
     char err[96];
@@ -264,8 +265,20 @@ void stream_close(stream_t *s)
     if (s->sock >= 0)
         net_close(s->sock);
     s->sock = -1;
+    s->wait_wifi = false;
     if (s->st == STREAM_OPEN || s->st == STREAM_CONNECTING)
         s->st = STREAM_CLOSED;
+}
+
+static bool open_socket(stream_t *s)
+{
+    s->wait_wifi = false;
+    s->sock = net_connect(s->host, s->port);
+    if (s->sock < 0) {
+        fail(s, "Too many connections open");
+        return false;
+    }
+    return true;
 }
 
 bool stream_connect(stream_t *s, const char *host, int port, tls_mode_t tls)
@@ -283,11 +296,17 @@ bool stream_connect(stream_t *s, const char *host, int port, tls_mode_t tls)
         fail(s, "TLS is not available here");
         return false;
     }
-    s->sock = net_connect(host, port);
-    if (s->sock < 0) {
-        fail(s, wifi_state() == WIFI_CONNECTED ? "Too many connections" : "Wi-Fi is not connected");
+    if (wifi_state() != WIFI_CONNECTED) {
+        if (!*cfg_get("wifi_ssid", "")) {
+            fail(s, "Wi-Fi is not set up yet (Settings, Wi-Fi network)");
+            return false;
+        }
+        if (wifi_state() == WIFI_OFF || wifi_state() == WIFI_FAILED)
+            wifi_enable(true);
+        s->wait_wifi = true;                   /* stream_poll connects once Wi-Fi is up */
+        s->wait_since = sys_ms();
+    } else if (!open_socket(s))
         return false;
-    }
     if (s->tls == TLS_NONE)
         return true;
     glue_once();
@@ -400,6 +419,15 @@ static void pump(stream_t *s)
 
 void stream_poll(stream_t *s)
 {
+    if (s && s->wait_wifi && s->st == STREAM_CONNECTING) {
+        wifi_state_t w = wifi_state();
+        if (w == WIFI_CONNECTED)
+            open_socket(s);
+        else if (w == WIFI_FAILED || sys_ms() - s->wait_since > 30000) {
+            s->wait_wifi = false;
+            fail(s, w == WIFI_FAILED ? "Could not join the Wi-Fi network" : "Wi-Fi did not connect in time");
+        }
+    }
     if (!s || s->sock < 0 || s->st == STREAM_ERROR)
         return;
     sock_state_t ns = net_state(s->sock);

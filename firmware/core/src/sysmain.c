@@ -8,6 +8,7 @@
 #include "comp/hotkeys.h"
 #include "comp/keys.h"
 #include "comp/net.h"
+#include "comp/services.h"
 #include "comp/sys.h"
 #include "comp/term.h"
 #include "comp/ui.h"
@@ -292,8 +293,15 @@ void comp_step(void)
                 front->key(k);
         }
     }
-    if (front && front->poll && !standby)
-        front->poll();
+    bool polling = false;
+    if (!standby)
+        for (int i = 0; i < app_count; i++) {
+            const app_t *a = app_list[i];
+            if (a->poll && (a == front || a->background)) {
+                a->poll();
+                polling = true;
+            }
+        }
     if (now - last_tick >= TICK_MS) {
         last_tick = now;
         for (int i = 0; i < app_count; i++) {
@@ -302,6 +310,7 @@ void comp_step(void)
                 a->tick();
         }
         check_battery();
+        net_idle_tick();
         int idle_min = cfg_get_int("standby_min", 5);
         if (!standby && idle_min > 0 && now - last_key > (uint32_t)idle_min * 60000u)
             enter_standby();
@@ -321,5 +330,5 @@ void comp_step(void)
             ui_dialog_draw();
     }
     if (!key)
-        sys_sleep_until_event(front && front->poll ? 5 : TICK_MS);   /* network apps: keep data moving */
+        sys_sleep_until_event(polling ? 5 : TICK_MS);   /* network apps: keep data moving */
 }

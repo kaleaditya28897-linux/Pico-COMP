@@ -61,7 +61,7 @@ static void newline(vt_t *t)
 }
 
 /* Unicode code point to CP437 (the common ones; others become '?') */
-static uint8_t to_cp437(uint32_t cp)
+uint8_t cp437_from_unicode(uint32_t cp)
 {
     static const struct {
         uint16_t u;
@@ -85,6 +85,29 @@ static uint8_t to_cp437(uint32_t cp)
         if (map[i].u == cp)
             return map[i].c;
     return '?';
+}
+
+size_t utf8_fold(char *buf, size_t len)
+{
+    size_t o = 0, i = 0;
+    while (i < len) {
+        uint8_t c = (uint8_t)buf[i];
+        if (c < 0xC0) {                         /* ASCII, or a stray continuation byte */
+            buf[o++] = c < 0x80 ? (char)c : '?';
+            i++;
+            continue;
+        }
+        size_t need = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+        uint32_t cp = c & (0x3Fu >> need);
+        size_t k = 1;
+        while (k <= need && i + k < len && ((uint8_t)buf[i + k] & 0xC0) == 0x80) {
+            cp = cp << 6 | ((uint8_t)buf[i + k] & 0x3F);
+            k++;
+        }
+        buf[o++] = k > need ? (char)cp437_from_unicode(cp) : '?';
+        i += k;
+    }
+    return o;
 }
 
 static void put(vt_t *t, uint8_t c)
@@ -269,7 +292,7 @@ void vt_feed(vt_t *t, const void *data, size_t n)
             if ((c & 0xC0) == 0x80) {
                 t->utf8_cp = (t->utf8_cp << 6) | (c & 0x3F);
                 if (--t->utf8_need == 0)
-                    put(t, to_cp437(t->utf8_cp));
+                    put(t, cp437_from_unicode(t->utf8_cp));
                 continue;
             }
             t->utf8_need = 0;

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "comp/net.h"
 #include "comp/services.h"
 #include "comp/sys.h"
 #include "comp/util.h"
@@ -135,4 +136,29 @@ int print_text(const char *title, const char *text, size_t len)
     if (p.file && vf_close(p.file))
         p.ok = 0;
     return p.ok ? page : -1;
+}
+
+/* ---------- the radio ---------- */
+
+static unsigned net_mask;
+static uint32_t net_released;
+
+void net_need(unsigned who, bool on)
+{
+    unsigned before = net_mask;
+    net_mask = on ? net_mask | who : net_mask & ~who;
+    if (net_mask && wifi_state() == WIFI_OFF && *cfg_get("wifi_ssid", ""))
+        wifi_enable(true);
+    if (before && !net_mask)
+        net_released = sys_ms();
+}
+
+unsigned net_users(void) { return net_mask; }
+
+void net_idle_tick(void)
+{
+    if (!net_mask && net_released && sys_ms() - net_released > 60000) {
+        net_released = 0;
+        wifi_enable(false);
+    }
 }
